@@ -1,0 +1,505 @@
+import React, { useRef, useState, useEffect } from 'react';
+import {
+  Camera,
+  Upload,
+  RefreshCw,
+  X,
+  AlertCircle,
+  Sparkles,
+  ArrowLeft,
+  SwitchCamera,
+  CheckCircle2,
+  FileImage,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { foodAnalysisService } from '../services/foodAnalysisService';
+import {
+  SAMPLE_CHICKEN_SALAD,
+  SAMPLE_SALMON_QUINOA,
+  SAMPLE_AVOCADO_TOAST,
+} from '../services/storageService';
+
+const LOADING_STEPS = [
+  'Preparing your image...',
+  'Identifying your food...',
+  'Estimating nutrition...',
+  'Preparing your results...',
+];
+
+const QUICK_SAMPLES = [
+  {
+    title: 'Chicken Grain Bowl',
+    calories: '520 kcal',
+    url: SAMPLE_CHICKEN_SALAD,
+  },
+  {
+    title: 'Salmon Quinoa',
+    calories: '580 kcal',
+    url: SAMPLE_SALMON_QUINOA,
+  },
+  {
+    title: 'Avocado Toast & Egg',
+    calories: '410 kcal',
+    url: SAMPLE_AVOCADO_TOAST,
+  },
+];
+
+export const ScannerPage: React.FC = () => {
+  const { setCurrentRoute, setCurrentAnalysis, userProfile } = useApp();
+
+  const [selectedImage, setSelectedImage] = useState<string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
+
+  const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Stop camera stream on unmount
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
+
+  // Loading step rotation during analysis
+  useEffect(() => {
+    let interval: any;
+    if (isAnalyzing) {
+      interval = setInterval(() => {
+        setLoadingStepIdx((prev) => (prev + 1) % LOADING_STEPS.length);
+      }, 700);
+    } else {
+      setLoadingStepIdx(0);
+    }
+    return () => clearInterval(interval);
+  }, [isAnalyzing]);
+
+  const startCamera = async (mode: 'user' | 'environment' = facingMode) => {
+    setCameraError(null);
+    setErrorMessage(null);
+    stopCamera();
+
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('Camera access is not supported by your browser.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: mode,
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+        audio: false,
+      });
+
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        videoRef.current.play();
+      }
+      setIsCameraActive(true);
+    } catch (err: any) {
+      console.warn('Camera error:', err);
+      let msg = 'Could not access camera. Please check browser permissions.';
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        msg = 'Camera permission denied. Please allow camera access in your browser settings or upload a photo instead.';
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        msg = 'No camera found on this device. Please upload an image file.';
+      }
+      setCameraError(msg);
+      setIsCameraActive(false);
+    }
+  };
+
+  const stopCamera = () => {
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setIsCameraActive(false);
+  };
+
+  const switchCamera = () => {
+    const nextMode = facingMode === 'environment' ? 'user' : 'environment';
+    setFacingMode(nextMode);
+    startCamera(nextMode);
+  };
+
+  const captureCameraFrame = () => {
+    if (!videoRef.current) return;
+    const video = videoRef.current;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth || 640;
+    canvas.height = video.videoHeight || 480;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
+    setSelectedImage(dataUrl);
+    setSelectedFile(null);
+    stopCamera();
+  };
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    processFile(file);
+  };
+
+  const processFile = (file: File) => {
+    setErrorMessage(null);
+
+    // Validate type
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/heic'];
+    if (!validTypes.includes(file.type) && !file.type.startsWith('image/')) {
+      setErrorMessage('Unsupported file format. Please upload a JPG, PNG, or WEBP food photo.');
+      return;
+    }
+
+    // Validate size (max 12 MB)
+    if (file.size > 12 * 1024 * 1024) {
+      setErrorMessage('File size exceeds 12 MB limit. Please select a smaller photo.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      setSelectedImage(reader.result as string);
+      setSelectedFile(file);
+      stopCamera();
+    };
+    reader.onerror = () => {
+      setErrorMessage('Could not read the selected image file. Please try another.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+    const file = e.dataTransfer.files?.[0];
+    if (file) {
+      processFile(file);
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    setIsDragging(false);
+  };
+
+  const handleSelectSample = (sampleUrl: string) => {
+    setSelectedImage(sampleUrl);
+    setSelectedFile(null);
+    setErrorMessage(null);
+    stopCamera();
+  };
+
+  const handleClearImage = () => {
+    setSelectedImage(null);
+    setSelectedFile(null);
+    setErrorMessage(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
+  const handleStartAnalysis = async () => {
+    if (!selectedImage) {
+      setErrorMessage('Please select or capture a food photo first.');
+      return;
+    }
+
+    setErrorMessage(null);
+    setIsAnalyzing(true);
+
+    try {
+      const result = await foodAnalysisService.analyzeFoodImage({
+        imageBase64: selectedImage,
+        imageFile: selectedFile || undefined,
+        forceDemo: userProfile.is_demo_mode,
+      });
+
+      setCurrentAnalysis(result);
+      setIsAnalyzing(false);
+      setCurrentRoute('results');
+    } catch (err: any) {
+      setIsAnalyzing(false);
+      setErrorMessage(
+        err.message || 'An error occurred while contacting the AI food analysis service. Please try again.'
+      );
+    }
+  };
+
+  const configuredWebhook = foodAnalysisService.getWebhookUrl();
+
+  return (
+    <div className="max-w-2xl mx-auto px-4 py-4 sm:py-6 pb-24">
+      {/* Top Bar Navigation */}
+      <div className="flex items-center justify-between mb-5">
+        <button
+          onClick={() => setCurrentRoute('dashboard')}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-900 transition-colors cursor-pointer"
+        >
+          <ArrowLeft size={16} />
+          Back to Dashboard
+        </button>
+
+        <div className="flex items-center gap-2">
+          {configuredWebhook ? (
+            <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full font-medium border border-emerald-100 flex items-center gap-1">
+              <CheckCircle2 size={11} /> n8n Connected
+            </span>
+          ) : (
+            <span className="text-[11px] text-neutral-600 bg-neutral-100 px-2.5 py-0.5 rounded-full font-medium">
+              Demo Simulation Mode
+            </span>
+          )}
+        </div>
+      </div>
+
+      <div className="text-center mb-6">
+        <h1 className="text-2xl font-black tracking-tight text-neutral-900">
+          AI Food Scanner
+        </h1>
+        <p className="text-xs text-neutral-500 mt-1 max-w-sm mx-auto">
+          Snap a picture of your plate or upload an image to estimate calories and macros in seconds.
+        </p>
+      </div>
+
+      {/* Error alert */}
+      {errorMessage && (
+        <div className="mb-4 p-3.5 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2.5 text-rose-800 text-xs">
+          <AlertCircle size={16} className="shrink-0 mt-0.5" />
+          <div className="flex-1">
+            <p className="font-semibold">{errorMessage}</p>
+          </div>
+          <button
+            onClick={() => setErrorMessage(null)}
+            className="text-rose-500 hover:text-rose-700"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {/* Main Scanner Container */}
+      <div className="bg-white rounded-3xl p-4 sm:p-6 border border-neutral-200/80 shadow-xs relative">
+        {/* State 1: Live Camera Stream */}
+        {isCameraActive && (
+          <div className="relative rounded-2xl overflow-hidden bg-black aspect-4/3 flex items-center justify-center">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              className="w-full h-full object-cover"
+            />
+            {/* Viewfinder crosshairs */}
+            <div className="absolute inset-8 border-2 border-white/50 rounded-2xl pointer-events-none flex items-center justify-center">
+              <div className="w-12 h-12 border-t-2 border-l-2 border-white absolute top-2 left-2 rounded-tl-lg" />
+              <div className="w-12 h-12 border-t-2 border-r-2 border-white absolute top-2 right-2 rounded-tr-lg" />
+              <div className="w-12 h-12 border-b-2 border-l-2 border-white absolute bottom-2 left-2 rounded-bl-lg" />
+              <div className="w-12 h-12 border-b-2 border-r-2 border-white absolute bottom-2 right-2 rounded-br-lg" />
+            </div>
+
+            {/* Camera Controls */}
+            <div className="absolute bottom-4 inset-x-0 flex items-center justify-around px-6">
+              <button
+                onClick={stopCamera}
+                className="w-11 h-11 rounded-full bg-neutral-900/80 text-white flex items-center justify-center hover:bg-neutral-900 transition-colors"
+                title="Cancel Camera"
+              >
+                <X size={18} />
+              </button>
+
+              <button
+                onClick={captureCameraFrame}
+                className="w-16 h-16 rounded-full bg-white ring-4 ring-white/40 shadow-xl flex items-center justify-center active:scale-95 transition-transform"
+                title="Capture Photo"
+              >
+                <div className="w-12 h-12 rounded-full border-2 border-neutral-900 bg-white" />
+              </button>
+
+              <button
+                onClick={switchCamera}
+                className="w-11 h-11 rounded-full bg-neutral-900/80 text-white flex items-center justify-center hover:bg-neutral-900 transition-colors"
+                title="Flip Camera"
+              >
+                <SwitchCamera size={18} />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* State 2: Selected Image Preview */}
+        {!isCameraActive && selectedImage && (
+          <div className="relative rounded-2xl overflow-hidden bg-neutral-100 aspect-4/3 border border-neutral-200">
+            <img
+              src={selectedImage}
+              alt="Food preview"
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover"
+            />
+            <button
+              onClick={handleClearImage}
+              className="absolute top-3 right-3 w-8 h-8 rounded-full bg-neutral-900/70 hover:bg-neutral-900 text-white flex items-center justify-center transition-colors shadow-xs"
+              title="Remove image"
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
+
+        {/* State 3: Drag & Drop / Upload / Camera Options when no image is selected */}
+        {!isCameraActive && !selectedImage && (
+          <div
+            onDrop={handleDrop}
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            className={`rounded-2xl border-2 border-dashed p-8 text-center transition-all ${
+              isDragging
+                ? 'border-neutral-900 bg-neutral-50 scale-[0.99]'
+                : 'border-neutral-200 hover:border-neutral-300 bg-neutral-50/50'
+            }`}
+          >
+            <div className="w-14 h-14 rounded-2xl bg-white border border-neutral-200 shadow-2xs mx-auto flex items-center justify-center text-neutral-800 mb-4">
+              <Camera size={26} strokeWidth={1.75} />
+            </div>
+
+            <h3 className="text-sm font-bold text-neutral-900">
+              Take a photo or upload meal
+            </h3>
+            <p className="text-xs text-neutral-500 mt-1 max-w-xs mx-auto mb-6">
+              Drag and drop an image file here, or choose one of the capture methods below.
+            </p>
+
+            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+              <button
+                onClick={() => startCamera()}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-semibold hover:bg-neutral-800 transition-colors shadow-xs cursor-pointer"
+              >
+                <Camera size={15} />
+                Open Camera
+              </button>
+
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white border border-neutral-200 text-neutral-800 text-xs font-semibold hover:bg-neutral-50 transition-colors shadow-2xs cursor-pointer"
+              >
+                <Upload size={15} />
+                Upload Image
+              </button>
+            </div>
+
+            {cameraError && (
+              <p className="text-[11px] text-amber-700 bg-amber-50 rounded-lg p-2 mt-4 font-medium">
+                {cameraError}
+              </p>
+            )}
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={handleFileChange}
+            />
+          </div>
+        )}
+
+        {/* Action Button: Analyze Food */}
+        {selectedImage && !isCameraActive && (
+          <div className="mt-5 space-y-3">
+            <button
+              onClick={handleStartAnalysis}
+              disabled={isAnalyzing}
+              className="w-full py-3.5 px-4 rounded-2xl bg-neutral-950 text-white text-sm font-bold hover:bg-neutral-800 active:scale-[0.99] transition-all shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {isAnalyzing ? (
+                <>
+                  <RefreshCw size={18} className="animate-spin text-emerald-400" />
+                  <span>{LOADING_STEPS[loadingStepIdx]}</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles size={18} className="text-emerald-400" />
+                  <span>Analyze Food Nutrition</span>
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center justify-between text-xs text-neutral-500 pt-1">
+              <button
+                onClick={() => fileInputRef.current?.click()}
+                className="hover:text-neutral-900 transition-colors font-medium cursor-pointer"
+              >
+                Choose different photo
+              </button>
+              <button
+                onClick={() => startCamera()}
+                className="hover:text-neutral-900 transition-colors font-medium cursor-pointer"
+              >
+                Retake with camera
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Quick Test Samples */}
+      <div className="mt-8">
+        <div className="flex items-center justify-between mb-3">
+          <span className="text-xs font-bold text-neutral-900 tracking-tight flex items-center gap-1.5">
+            <FileImage size={14} className="text-neutral-500" />
+            Or try with sample meals
+          </span>
+          <span className="text-[11px] text-neutral-400">Instant test images</span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
+          {QUICK_SAMPLES.map((sample, idx) => (
+            <button
+              key={idx}
+              onClick={() => handleSelectSample(sample.url)}
+              className="group text-left bg-white rounded-2xl p-2 border border-neutral-100 shadow-2xs hover:border-neutral-300 hover:shadow-xs transition-all cursor-pointer overflow-hidden"
+            >
+              <div className="aspect-4/3 rounded-xl overflow-hidden bg-neutral-100 mb-2 border border-neutral-100">
+                <img
+                  src={sample.url}
+                  alt={sample.title}
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                />
+              </div>
+              <p className="text-[11px] font-bold text-neutral-900 truncate">
+                {sample.title}
+              </p>
+              <p className="text-[10px] text-neutral-400 font-medium tabular-nums">
+                {sample.calories}
+              </p>
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+};

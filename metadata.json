@@ -1,0 +1,10 @@
+{
+  "name": "Remix NutriLens AI - AI Food \u0026 Nutrition Tracker",
+  "description": "Snap your food, know your nutrition. Analyze meals with AI to estimate calories, macros, track daily intake, water, and fitness progress.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
