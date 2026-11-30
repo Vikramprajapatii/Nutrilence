@@ -1,5 +1,5 @@
 import React from 'react';
-import { Flame, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NUTRILENS_LOGO } from '../../services/storageService';
 
@@ -138,14 +138,6 @@ export const Header: React.FC<HeaderProps> = ({ variant = 'app' }) => {
               <span>Demo Mode</span>
             </div>
           )}
-
-          {/* Streak pill matching Cal AI reference */}
-          <div className="flex items-center gap-1.5 bg-white border border-neutral-200/80 rounded-full px-3 py-1 shadow-2xs">
-            <Flame size={15} className="text-amber-500 fill-amber-500" />
-            <span className="text-xs font-bold text-neutral-900 tabular-nums">
-              {streakDays}
-            </span>
-          </div>
 
           {/* Profile Avatar */}
           <button

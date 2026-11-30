@@ -17,6 +17,8 @@ import {
   Edit3,
   X,
   Dumbbell,
+  Camera,
+  Upload,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { foodAnalysisService } from '../services/foodAnalysisService';
@@ -36,6 +38,26 @@ export const SettingsPage: React.FC = () => {
   const [unitSystem, setUnitSystem] = useState<UnitSystem>(userProfile.unit_system);
   const [workoutsPerWeek, setWorkoutsPerWeek] = useState<number>(userProfile.workouts_per_week ?? 4);
   const [isAutoCalculated, setIsAutoCalculated] = useState<boolean>(userProfile.is_auto_calculated_targets ?? true);
+  const [isDemoMode, setIsDemoMode] = useState<boolean>(userProfile.is_demo_mode);
+
+  // Profile Avatar Modal
+  const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const fileInputRef = React.useRef<HTMLInputElement>(null);
+  const cameraInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        updateUserProfile({
+          avatar_url: reader.result as string,
+        });
+        setShowAvatarModal(false);
+      };
+      reader.readAsDataURL(file);
+    }
+  };
 
   // Nutrition targets
   const [calorieGoal, setCalorieGoal] = useState(userProfile.daily_calorie_goal.toString());
@@ -116,6 +138,7 @@ export const SettingsPage: React.FC = () => {
       unit_system: unitSystem,
       workouts_per_week: workoutsPerWeek,
       is_auto_calculated_targets: isAutoCalculated,
+      is_demo_mode: isDemoMode,
       daily_calorie_goal: parseInt(calorieGoal, 10) || userProfile.daily_calorie_goal,
       daily_protein_goal_g: parseInt(proteinGoal, 10) || userProfile.daily_protein_goal_g,
       daily_carbs_goal_g: parseInt(carbsGoal, 10) || userProfile.daily_carbs_goal_g,
@@ -147,12 +170,40 @@ export const SettingsPage: React.FC = () => {
         {/* User Card */}
         <div className="bg-white rounded-3xl p-5 sm:p-6 border border-neutral-100 shadow-xs flex items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <img
-              src={userProfile.avatar_url}
-              alt={userProfile.display_name}
-              referrerPolicy="no-referrer"
-              className="w-16 h-16 rounded-full object-cover border-2 border-neutral-100"
-            />
+            <div className="relative group">
+              <button
+                type="button"
+                onClick={() => setShowAvatarModal(true)}
+                className="relative cursor-pointer transition-transform active:scale-95 overflow-hidden rounded-full"
+              >
+                <img
+                  src={userProfile.avatar_url}
+                  alt={userProfile.display_name}
+                  referrerPolicy="no-referrer"
+                  className="w-16 h-16 rounded-full object-cover border-2 border-neutral-100 group-hover:opacity-80 transition-opacity"
+                />
+                <div className="absolute inset-0 bg-black/20 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                  <Camera size={18} className="text-white" />
+                </div>
+              </button>
+              
+              {/* Hidden Inputs */}
+              <input
+                type="file"
+                ref={fileInputRef}
+                className="hidden"
+                accept="image/*"
+                onChange={handleAvatarChange}
+              />
+              <input
+                type="file"
+                ref={cameraInputRef}
+                className="hidden"
+                accept="image/*"
+                capture="user"
+                onChange={handleAvatarChange}
+              />
+            </div>
             <div>
               <h2 className="text-base font-bold text-neutral-900">
                 {userProfile.display_name}
@@ -447,7 +498,27 @@ export const SettingsPage: React.FC = () => {
             <Link2 size={15} />
             <span>n8n AI Webhook Endpoint</span>
           </div>
-          <span className="text-[11px] text-neutral-400">Production Integration</span>
+          <button
+            type="button"
+            onClick={() => setIsDemoMode(!isDemoMode)}
+            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold transition-all border ${
+              isDemoMode
+                ? 'bg-neutral-100 text-neutral-500 border-neutral-200'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-100'
+            }`}
+          >
+            {isDemoMode ? (
+              <>
+                <RotateCcw size={10} />
+                Demo Mode
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={10} />
+                Live Mode
+              </>
+            )}
+          </button>
         </div>
 
         <p className="text-xs text-neutral-500 leading-relaxed">
@@ -781,6 +852,56 @@ export const SettingsPage: React.FC = () => {
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Profile Photo Upload Modal */}
+      {showAvatarModal && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4 bg-black/40 backdrop-blur-xs animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl max-w-sm w-full p-6 shadow-2xl border border-neutral-100 animate-in slide-in-from-bottom-4 duration-200">
+            <div className="flex items-center justify-between mb-6">
+              <h3 className="text-lg font-bold text-neutral-900">Change Profile Photo</h3>
+              <button
+                type="button"
+                onClick={() => setShowAvatarModal(false)}
+                className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-lg hover:bg-neutral-100 transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-4">
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="flex flex-col items-center justify-center gap-3 p-6 rounded-2xl bg-neutral-50 border border-neutral-100 hover:bg-neutral-100 hover:border-neutral-200 transition-all group"
+              >
+                <div className="w-12 h-12 rounded-full bg-emerald-50 text-emerald-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                  <Camera size={24} />
+                </div>
+                <span className="text-sm font-bold text-neutral-900">Take Photo</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex flex-col items-center justify-center gap-3 p-6 rounded-2xl bg-neutral-50 border border-neutral-100 hover:bg-neutral-100 hover:border-neutral-200 transition-all group"
+              >
+                <div className="w-12 h-12 rounded-full bg-sky-50 text-sky-600 flex items-center justify-center group-hover:scale-110 transition-transform">
+                  <Upload size={24} />
+                </div>
+                <span className="text-sm font-bold text-neutral-900">Upload</span>
+              </button>
+            </div>
+            
+            <button
+              type="button"
+              onClick={() => setShowAvatarModal(false)}
+              className="w-full mt-6 py-3 px-4 bg-neutral-100 text-neutral-700 rounded-xl text-sm font-bold hover:bg-neutral-200 transition-colors"
+            >
+              Cancel
+            </button>
           </div>
         </div>
       )}

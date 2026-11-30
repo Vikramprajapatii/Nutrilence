@@ -15,31 +15,34 @@ export const BottomNav: React.FC = () => {
   ];
 
   return (
-    <div className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-lg border-t border-neutral-200/80 px-4 py-2 sm:hidden shadow-lg">
-      <div className="flex items-center justify-around relative max-w-md mx-auto">
-        {navItems.map((item) => {
-          const isActive = currentRoute === item.route;
-          return (
-            <button
-              key={item.route}
-              onClick={() => setCurrentRoute(item.route)}
-              className={`flex flex-col items-center justify-center py-1 px-2.5 rounded-xl transition-colors ${
-                isActive ? 'text-neutral-900 font-bold' : 'text-neutral-600 hover:text-neutral-900'
-              }`}
-            >
-              <div className="mb-0.5">{item.icon}</div>
-              <span className="text-[10px] tracking-tight">{item.label}</span>
-            </button>
-          );
-        })}
+    <div className="fixed bottom-6 inset-x-0 z-40 px-6 sm:hidden pointer-events-none">
+      <div className="flex items-center justify-center gap-3 max-w-md mx-auto pointer-events-auto">
+        {/* Navigation Pill */}
+        <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.12)] rounded-full px-2 py-1.5 flex items-center gap-1 border border-neutral-100">
+          {navItems.map((item) => {
+            const isActive = currentRoute === item.route;
+            return (
+              <button
+                key={item.route}
+                onClick={() => setCurrentRoute(item.route)}
+                className={`flex flex-col items-center justify-center min-w-[56px] py-1.5 px-1 rounded-full transition-all duration-200 ${
+                  isActive ? 'bg-neutral-100 text-neutral-950 font-semibold' : 'text-neutral-500 hover:text-neutral-900'
+                }`}
+              >
+                <div className="mb-0.5">{item.icon}</div>
+                <span className="text-[10px] tracking-tight">{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
         {/* Floating Scan Food Action Button */}
         <button
           onClick={() => setCurrentRoute('scanner')}
           aria-label="Scan food photo"
-          className="absolute -top-6 right-3 w-13 h-13 rounded-full bg-neutral-950 text-white shadow-xl flex items-center justify-center hover:bg-neutral-800 active:scale-95 transition-all ring-4 ring-white cursor-pointer"
+          className="w-14 h-14 rounded-full bg-[#1A1A1E] text-white shadow-lg flex items-center justify-center hover:bg-neutral-800 active:scale-95 transition-all cursor-pointer border-4 border-white"
         >
-          <Plus size={26} strokeWidth={2.5} />
+          <Plus size={28} strokeWidth={2} />
         </button>
       </div>
     </div>

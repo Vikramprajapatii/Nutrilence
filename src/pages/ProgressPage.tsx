@@ -7,6 +7,10 @@ import {
   Trash2,
   Target,
   Award,
+  Drumstick,
+  Wheat,
+  Droplets,
+  Flame,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -16,18 +20,33 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
+  BarChart,
+  Bar,
+  Cell,
 } from 'recharts';
 import { useApp } from '../context/AppContext';
 import { getTodayDateString } from '../services/storageService';
 
+// Formats a Date as YYYY-MM-DD using LOCAL time (must match how diary dates are stored).
+const toLocalDateString = (d: Date): string => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
 export const ProgressPage: React.FC = () => {
-  const { weightEntries, addWeightEntry, deleteWeightEntry, userProfile } = useApp();
+  const { weightEntries, addWeightEntry, deleteWeightEntry, userProfile, diaryEntries } = useApp();
 
   const [timeRange, setTimeRange] = useState<'7D' | '30D' | 'All'>('30D');
   const [newWeight, setNewWeight] = useState(userProfile.current_weight_kg.toString());
   const [newDate, setNewDate] = useState(getTodayDateString());
   const [notes, setNotes] = useState('');
   const [isAddingOpen, setIsAddingOpen] = useState(false);
+
+  // Nutrition Progress State
+  const [nutritionMetric, setNutritionMetric] = useState<'calories' | 'protein' | 'carbs' | 'fat'>('calories');
+  const [weekOffset, setWeekOffset] = useState<0 | 1 | 2 | 3>(0);
 
   // Compute weight change
   const sortedEntries = [...weightEntries].sort((a, b) => a.date.localeCompare(b.date));
@@ -41,7 +60,7 @@ export const ProgressPage: React.FC = () => {
   const heightInMeters = (userProfile.height_cm || 170) / 100;
   const bmi = (currentWeight / (heightInMeters * heightInMeters)).toFixed(1);
 
-  // Filter chart data
+  // Filter weight chart data
   const chartData = sortedEntries.map((e) => ({
     date: new Date(e.date + 'T00:00:00').toLocaleDateString('en-US', {
       month: 'short',
@@ -50,6 +69,59 @@ export const ProgressPage: React.FC = () => {
     weight: e.weight_kg,
     notes: e.notes,
   }));
+
+  // Nutrition Weekly Logic
+  const getNutritionWeeklyData = () => {
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const resultData = [];
+    
+    const today = new Date();
+    // Get to Sunday of the current week
+    const currentDay = today.getDay();
+    const startOfWeek = new Date(today);
+    startOfWeek.setDate(today.getDate() - currentDay - (weekOffset * 7));
+    startOfWeek.setHours(0, 0, 0, 0);
+
+    let totalValue = 0;
+
+    for (let i = 0; i < 7; i++) {
+      const date = new Date(startOfWeek);
+      date.setDate(startOfWeek.getDate() + i);
+      const dateStr = date.toISOString().split('T')[0];
+      
+      const dayMeals = diaryEntries.filter(e => e.date === dateStr);
+      let dayValue = 0;
+      
+      if (nutritionMetric === 'calories') {
+        dayValue = dayMeals.reduce((acc, m) => acc + (m.calories || 0), 0);
+      } else if (nutritionMetric === 'protein') {
+        dayValue = dayMeals.reduce((acc, m) => acc + (m.protein_g || 0), 0);
+      } else if (nutritionMetric === 'carbs') {
+        dayValue = dayMeals.reduce((acc, m) => acc + (m.carbs_g || 0), 0);
+      } else if (nutritionMetric === 'fat') {
+        dayValue = dayMeals.reduce((acc, m) => acc + (m.fat_g || 0), 0);
+      }
+
+      totalValue += dayValue;
+
+      resultData.push({
+        day: days[i],
+        value: dayValue,
+      });
+    }
+
+    const average = Math.round(totalValue / 7);
+
+    return { data: resultData, average };
+  };
+
+  const { data: nutritionData, average: nutritionAvg } = getNutritionWeeklyData();
+  const unit = nutritionMetric === 'calories' ? 'cals' : 'g';
+  const metricLabel = nutritionMetric.charAt(0).toUpperCase() + nutritionMetric.slice(1);
+  const chartColor = 
+    nutritionMetric === 'calories' ? '#000000' : 
+    nutritionMetric === 'protein' ? '#ef4444' : 
+    nutritionMetric === 'carbs' ? '#f59e0b' : '#3b82f6';
 
   const handleAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -231,6 +303,136 @@ export const ProgressPage: React.FC = () => {
                 </button>
               )}
             </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Daily Nutrition Progress Section */}
+      <div className="bg-white rounded-3xl p-5 sm:p-6 border border-neutral-100 shadow-xs mt-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="text-sm font-bold text-neutral-900">
+              Daily Average {metricLabel}
+            </h2>
+            <p className="text-xs text-neutral-400">Weekly nutrition intake trend</p>
+          </div>
+
+          <div className="flex items-baseline gap-1">
+            <span className="text-xl font-extrabold text-neutral-900 tabular-nums">
+              {nutritionAvg}
+            </span>
+            <span className="text-[10px] font-medium text-neutral-400">{unit}</span>
+          </div>
+        </div>
+
+        {/* Weekly Nutrition Chart */}
+        <div className="h-56 w-full mb-6">
+          <ResponsiveContainer width="100%" height="100%">
+            <BarChart data={nutritionData} margin={{ top: 10, right: 10, left: -25, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+              <XAxis 
+                dataKey="day" 
+                tickLine={false} 
+                axisLine={false} 
+                tick={{ fontSize: 11, fill: '#94a3b8' }}
+              />
+              <YAxis 
+                tickLine={false} 
+                axisLine={false} 
+                tick={{ fontSize: 11, fill: '#94a3b8' }}
+              />
+              <Tooltip
+                cursor={{ fill: '#f8fafc', radius: 8 }}
+                contentStyle={{
+                  backgroundColor: '#111827',
+                  borderRadius: '12px',
+                  border: 'none',
+                  color: '#fff',
+                  fontSize: '12px',
+                }}
+                formatter={(val: any) => [`${val} ${unit}`, metricLabel]}
+              />
+              <Bar 
+                dataKey="value" 
+                radius={[4, 4, 4, 4]}
+                barSize={24}
+              >
+                {nutritionData.map((entry, index) => (
+                  <Cell 
+                    key={`cell-${index}`} 
+                    fill={nutritionMetric === 'calories' ? '#16a34a' : chartColor} 
+                    fillOpacity={0.8} 
+                  />
+                ))}
+              </Bar>
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
+
+        {/* Metric Selector */}
+        <div className="flex items-center justify-center gap-4 mb-6">
+          <button
+            onClick={() => setNutritionMetric('calories')}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition-all ${
+              nutritionMetric === 'calories' ? 'bg-neutral-100 text-neutral-900 shadow-2xs' : 'opacity-50'
+            }`}
+          >
+            <Flame size={14} className={nutritionMetric === 'calories' ? 'text-emerald-600' : ''} />
+            <span className="text-[11px] font-bold">Calories</span>
+          </button>
+          
+          <button
+            onClick={() => setNutritionMetric('protein')}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition-all ${
+              nutritionMetric === 'protein' ? 'bg-neutral-100 text-neutral-900 shadow-2xs' : 'opacity-50'
+            }`}
+          >
+            <Drumstick size={14} className={nutritionMetric === 'protein' ? 'text-rose-500' : ''} />
+            <span className="text-[11px] font-bold">Protein</span>
+          </button>
+
+          <button
+            onClick={() => setNutritionMetric('carbs')}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition-all ${
+              nutritionMetric === 'carbs' ? 'bg-neutral-100 text-neutral-900 shadow-2xs' : 'opacity-50'
+            }`}
+          >
+            <Wheat size={14} className={nutritionMetric === 'carbs' ? 'text-amber-500' : ''} />
+            <span className="text-[11px] font-bold">Carbs</span>
+          </button>
+
+          <button
+            onClick={() => setNutritionMetric('fat')}
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl transition-all ${
+              nutritionMetric === 'fat' ? 'bg-neutral-100 text-neutral-900 shadow-2xs' : 'opacity-50'
+            }`}
+          >
+            <Droplets size={14} className={nutritionMetric === 'fat' ? 'text-blue-500' : ''} />
+            <span className="text-[11px] font-bold">Fats</span>
+          </button>
+        </div>
+
+        {/* Week Filter Selector */}
+        <div className="flex items-center justify-between bg-neutral-100 p-1 rounded-xl">
+          {(
+            [
+              { label: 'This wk', offset: 0 },
+              { label: 'Last wk', offset: 1 },
+              { label: '2 wk ago', offset: 2 },
+              { label: '3 wk ago', offset: 3 },
+            ] as const
+          ).map((w) => (
+            <button
+              key={w.offset}
+              onClick={() => setWeekOffset(w.offset)}
+              className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold transition-all ${
+                weekOffset === w.offset
+                  ? 'bg-white text-neutral-900 shadow-2xs'
+                  : 'text-neutral-500 hover:text-neutral-900'
+              }`}
+            >
+              {w.label}
+            </button>
           ))}
         </div>
       </div>

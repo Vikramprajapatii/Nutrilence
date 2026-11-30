@@ -4,7 +4,7 @@ export const DEFAULT_AVATAR = '/src/assets/images/avatar_user_profile_1793349373
 export const SAMPLE_CHICKEN_SALAD = '/src/assets/images/sample_chicken_salad_1793349370126.jpg';
 export const SAMPLE_SALMON_QUINOA = '/src/assets/images/sample_salmon_quinoa_1793349371929.jpg';
 export const SAMPLE_AVOCADO_TOAST = '/src/assets/images/sample_avocado_toast_1793349372022.jpg';
-export const NUTRILENS_LOGO = '/public/assets/aistudio/NutriLens_Food_Scanning_Logo_1367c0a8.png';
+export const NUTRILENS_LOGO = '/assets/aistudio/NutriLens_Food_Scanning_Logo_1367c0a8.png';
 
 const PROFILE_KEY = 'nutrilens_user_profile';
 const DIARY_KEY = 'nutrilens_diary_entries';

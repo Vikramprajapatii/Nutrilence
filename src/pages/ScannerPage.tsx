@@ -264,7 +264,7 @@ export const ScannerPage: React.FC = () => {
         </button>
 
         <div className="flex items-center gap-2">
-          {configuredWebhook ? (
+          {!userProfile.is_demo_mode && configuredWebhook ? (
             <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full font-medium border border-emerald-100 flex items-center gap-1">
               <CheckCircle2 size={11} /> n8n Connected
             </span>

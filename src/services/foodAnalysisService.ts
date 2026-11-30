@@ -74,8 +74,7 @@ export const foodAnalysisService = {
   getWebhookUrl(): string {
     return (
       localStorage.getItem('nutrilens_n8n_webhook_url') ||
-      (import.meta.env.VITE_N8N_FOOD_WEBHOOK_URL as string) ||
-      ''
+      'https://vikramprajapati810.app.n8n.cloud/webhook/analysis_food_nutritions'
     );
   },
 
@@ -88,7 +87,7 @@ export const foodAnalysisService = {
   },
 
   async analyzeFoodImage(options: AnalysisRequestOptions): Promise<FoodAnalysisResult> {
-    const { imageBase64, customWebhookUrl, forceDemo } = options;
+    const { imageBase64, customWebhookUrl, forceDemo, imageFile } = options;
     const webhookUrl = customWebhookUrl || this.getWebhookUrl();
 
     // If a live n8n webhook URL is configured and not forced demo mode
@@ -97,27 +96,111 @@ export const foodAnalysisService = {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 25000); // 25s timeout
 
+        // Convert to binary (Blob) for transmission
+        let body: Blob;
+        let contentType: string;
+
+        if (imageFile) {
+          body = imageFile;
+          contentType = imageFile.type;
+        } else {
+          // Convert Data URL to Blob
+          const parts = imageBase64.split(';base64,');
+          contentType = parts[0].split(':')[1];
+          const raw = window.atob(parts[1]);
+          const rawLength = raw.length;
+          const uInt8Array = new Uint8Array(rawLength);
+          for (let i = 0; i < rawLength; ++i) {
+            uInt8Array[i] = raw.charCodeAt(i);
+          }
+          body = new Blob([uInt8Array], { type: contentType });
+        }
+
         const response = await fetch(webhookUrl, {
           method: 'POST',
           headers: {
-            'Content-Type': 'application/json',
+            'Content-Type': contentType || 'application/octet-stream',
+            'Content-Disposition': `attachment; filename="food_image_${Date.now()}.jpg"`,
             Accept: 'application/json',
           },
-          body: JSON.stringify({
-            image_data: imageBase64,
-            timestamp: new Date().toISOString(),
-            source: 'nutrilens_web_app',
-          }),
+          body: body,
           signal: controller.signal,
         });
 
+        console.log(`[n8n Debug] Sending binary image to: ${webhookUrl}`);
+        console.log(`[n8n Debug] Content-Type: ${contentType}`);
+
         clearTimeout(timeoutId);
 
+        // Helper to check if a response is JSON
+        const isJsonResponse = (res: Response) => {
+          const ct = res.headers.get('content-type');
+          return ct && ct.includes('application/json');
+        };
+
         if (!response.ok) {
-          throw new Error(`n8n webhook error: HTTP ${response.status} ${response.statusText}`);
+          let errorMessage = `n8n webhook error: HTTP ${response.status} ${response.statusText}`;
+          try {
+            const errorData = await response.json();
+            if (errorData && errorData.message) {
+              errorMessage = `n8n Error: ${errorData.message}`;
+            } else if (typeof errorData === 'string') {
+              errorMessage = `n8n Error: ${errorData}`;
+            }
+          } catch (e) {
+            // If not JSON, try text
+            try {
+              const errorText = await response.text();
+              if (errorText && errorText.length < 200) {
+                errorMessage = `n8n Error: ${errorText}`;
+              }
+            } catch (e2) {}
+          }
+          throw new Error(errorMessage);
         }
 
-        const rawData = await response.json();
+        let rawData: any = {};
+        if (isJsonResponse(response)) {
+          rawData = await response.json();
+        } else {
+          // If not JSON, it might be raw binary or an error message in text
+          const text = await response.text();
+          try {
+            rawData = JSON.parse(text);
+          } catch (e) {
+            throw new Error('n8n webhook returned a non-JSON response. Please ensure your n8n workflow returns nutrition data in JSON format.');
+          }
+        }
+
+        // Unwrap array if n8n returned one, to check for the 'url' property
+        let dataForUrlCheck = rawData;
+        if (Array.isArray(rawData) && rawData.length > 0) {
+          dataForUrlCheck = rawData[0];
+        }
+
+        // If the response contains a 'url', fetch the actual data from that URL
+        if (dataForUrlCheck && typeof dataForUrlCheck.url === 'string' && dataForUrlCheck.url.startsWith('http')) {
+          const dataResponse = await fetch(dataForUrlCheck.url, {
+            method: 'GET',
+            headers: {
+              Accept: 'application/json',
+            },
+            signal: controller.signal,
+          });
+
+          if (dataResponse.ok && isJsonResponse(dataResponse)) {
+            try {
+              const followUpData = await dataResponse.json();
+              // Only overwrite if we got actual JSON data
+              if (followUpData && (typeof followUpData === 'object' || Array.isArray(followUpData))) {
+                rawData = followUpData;
+              }
+            } catch (e) {
+              console.warn('Failed to parse JSON from redirected URL:', dataForUrlCheck.url);
+            }
+          }
+        }
+
         return this.normalizeAnalysisResponse(rawData, imageBase64, false);
       } catch (err: unknown) {
         const error = err as Error;
@@ -157,24 +240,43 @@ export const foodAnalysisService = {
   },
 
   normalizeAnalysisResponse(rawData: any, imageUrl: string, isDemo: boolean): FoodAnalysisResult {
-    // Validate returned shape according to expected schemas
-    const food_name = rawData.food_name || rawData.dish_name || rawData.title || 'Estimated Meal';
-    const portion_size = rawData.portion_size || rawData.portion || '1 standard serving';
-    const total_calories = Number(rawData.total_calories ?? rawData.calories ?? 0);
-    const protein_g = Number(rawData.protein_g ?? rawData.protein ?? 0);
-    const carbs_g = Number(rawData.carbs_g ?? rawData.carbs ?? 0);
-    const fat_g = Number(rawData.fat_g ?? rawData.fat ?? 0);
+    // n8n often wraps the response in an array or under a 'body' or 'data' key
+    let data = rawData;
+    if (Array.isArray(rawData) && rawData.length > 0) {
+      data = rawData[0];
+    } else if (rawData && typeof rawData === 'object') {
+      if (rawData.body && typeof rawData.body === 'object') data = rawData.body;
+      else if (rawData.data && typeof rawData.data === 'object') data = rawData.data;
+    }
+
+    // Sometimes n8n nodes might return a nested array even inside body/data
+    if (Array.isArray(data) && data.length > 0) {
+      data = data[0];
+    }
+
+    // Handle specific structure from user's n8n output:
+    // { success: true, food_items: [...], total: { calories_kcal: 450, ... }, assumptions: "..." }
+    const total = data.total || {};
+    const food_name = data.food_name || data.dish_name || data.title || data.name || (data.food_items && data.food_items[0]?.name) || 'Estimated Meal';
+    const portion_size = data.portion_size || data.portion || (data.food_items && data.food_items[0]?.estimated_serving_g ? `${data.food_items[0].estimated_serving_g}g` : '1 standard serving');
+    
+    const total_calories = Number(data.total_calories ?? data.calories ?? data.kcal ?? total.calories_kcal ?? total.calories ?? 0);
+    const protein_g = Number(data.protein_g ?? data.protein ?? data.protein_grams ?? total.protein_g ?? total.protein ?? 0);
+    const carbs_g = Number(data.carbs_g ?? data.carbs ?? data.carbohydrates ?? data.carbs_grams ?? total.carbs_g ?? total.carbs ?? 0);
+    const fat_g = Number(data.fat_g ?? data.fat ?? data.fats ?? data.fat_grams ?? total.fat_g ?? total.fat ?? 0);
 
     let items: FoodItemBreakdown[] = [];
-    if (Array.isArray(rawData.items)) {
-      items = rawData.items.map((it: any, idx: number) => ({
+    const rawItems = data.food_items || data.items || data.ingredients || data.components;
+    
+    if (Array.isArray(rawItems)) {
+      items = rawItems.map((it: any, idx: number) => ({
         id: it.id || `item_${idx}_${Date.now()}`,
-        name: it.name || it.item_name || `Component ${idx + 1}`,
-        portion_size: it.portion_size || it.portion || '1 serving',
-        calories: Number(it.calories || 0),
-        protein_g: Number(it.protein_g ?? it.protein ?? 0),
-        carbs_g: Number(it.carbs_g ?? it.carbs ?? 0),
-        fat_g: Number(it.fat_g ?? it.fat ?? 0),
+        name: it.name || it.item_name || it.ingredient || `Component ${idx + 1}`,
+        portion_size: it.portion_size || it.portion || (it.estimated_serving_g ? `${it.estimated_serving_g}g` : '1 serving'),
+        calories: Number(it.calories || it.kcal || it.calories_kcal || 0),
+        protein_g: Number(it.protein_g ?? it.protein ?? it.protein_grams ?? 0),
+        carbs_g: Number(it.carbs_g ?? it.carbs ?? it.carbohydrates ?? it.carbs_grams ?? 0),
+        fat_g: Number(it.fat_g ?? it.fat ?? it.fats ?? it.fat_grams ?? 0),
       }));
     } else {
       // Create single item fallback
@@ -192,7 +294,7 @@ export const foodAnalysisService = {
     }
 
     return {
-      id: rawData.id || `analysis_${Date.now()}`,
+      id: data.id || `analysis_${Date.now()}`,
       food_name,
       portion_size,
       total_calories,
@@ -203,11 +305,17 @@ export const foodAnalysisService = {
       image_url: imageUrl,
       analyzed_at: new Date().toISOString(),
       is_demo: isDemo,
-      confidence_score: rawData.confidence_score || 91,
-      health_insights: Array.isArray(rawData.health_insights) ? rawData.health_insights : [
-        'Balanced macronutrient distribution',
-        'Estimated with standard nutritional density models'
-      ],
+      confidence_score: data.confidence_score || data.confidence || 91,
+      health_insights: Array.isArray(data.health_insights)
+        ? data.health_insights
+        : Array.isArray(data.insights)
+        ? data.insights
+        : data.assumptions
+        ? [data.assumptions]
+        : [
+            'Balanced macronutrient distribution',
+            'Estimated with standard nutritional density models',
+          ],
     };
   },
 };
