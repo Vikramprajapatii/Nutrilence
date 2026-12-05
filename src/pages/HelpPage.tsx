@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowLeft, ChevronDown, HelpCircle, Send, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { requestProfileLinksScroll } from '../utils/profileNav';
 
 interface FAQItem {
   question: string;
@@ -17,11 +18,6 @@ const FAQS: FAQItem[] = [
     question: 'What is the best way to photograph my food for optimal detection?',
     answer:
       'Hold your phone at a 45-degree angle or directly top-down over the plate in well-lit conditions. Ensure all key meal components (proteins, grains, dressings, sides) are clearly visible and not obscured by hands or napkins.',
-  },
-  {
-    question: 'How do I connect my self-hosted n8n webhook workflow?',
-    answer:
-      'Go to Profile & Settings > n8n AI Webhook Endpoint. Paste your webhook production URL. When active, all meal photo requests will be forwarded directly to your workflow payload with Base64 image data.',
   },
   {
     question: 'Can I track food without an internet connection?',
@@ -58,11 +54,14 @@ export const HelpPage: React.FC = () => {
     <div className="max-w-3xl mx-auto px-4 py-6 sm:py-10 pb-28">
       <div className="mb-6">
         <button
-          onClick={() => setCurrentRoute('dashboard')}
+          onClick={() => {
+            requestProfileLinksScroll();
+            setCurrentRoute('settings');
+          }}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-900 transition-colors"
         >
           <ArrowLeft size={16} />
-          Back to Dashboard
+          Back to Profile
         </button>
       </div>
 

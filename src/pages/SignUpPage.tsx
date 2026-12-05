@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { NUTRILENS_LOGO } from '../services/storageService';
 
 export const SignUpPage: React.FC = () => {
-  const { setCurrentRoute, updateUserProfile, loginAsDemo } = useApp();
+  const { setCurrentRoute, signUp, loginAsDemo } = useApp();
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -12,10 +12,12 @@ export const SignUpPage: React.FC = () => {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setSuccessMessage(null);
 
     if (!name.trim()) {
       setErrorMessage('Please enter your name.');
@@ -34,17 +36,20 @@ export const SignUpPage: React.FC = () => {
 
     setIsLoading(true);
 
-    setTimeout(() => {
+    try {
+      const { needsEmailConfirmation } = await signUp(name.trim(), email.trim(), password);
+      if (needsEmailConfirmation) {
+        setSuccessMessage(
+          `We've sent a confirmation link to ${email.trim()}. Please verify your email to finish creating your account.`
+        );
+      }
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to create your account. Please try again.'
+      );
+    } finally {
       setIsLoading(false);
-      updateUserProfile({
-        display_name: name,
-        email,
-        is_authenticated: true,
-        is_demo_mode: false,
-      });
-      // Route new signups to Onboarding flow!
-      setCurrentRoute('onboarding');
-    }, 800);
+    }
   };
 
   return (
@@ -78,6 +83,12 @@ export const SignUpPage: React.FC = () => {
         {errorMessage && (
           <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-xl font-medium">
             {errorMessage}
+          </div>
+        )}
+
+        {successMessage && (
+          <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl font-medium">
+            {successMessage}
           </div>
         )}
 

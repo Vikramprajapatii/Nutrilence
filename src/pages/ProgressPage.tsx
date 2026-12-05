@@ -11,6 +11,8 @@ import {
   Wheat,
   Droplets,
   Flame,
+  Lock,
+  Sparkles,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -36,7 +38,9 @@ const toLocalDateString = (d: Date): string => {
 };
 
 export const ProgressPage: React.FC = () => {
-  const { weightEntries, addWeightEntry, deleteWeightEntry, userProfile, diaryEntries } = useApp();
+  const { weightEntries, addWeightEntry, deleteWeightEntry, userProfile, diaryEntries, setCurrentRoute } = useApp();
+
+  const isPro = userProfile.subscription_tier === 'premium';
 
   const [timeRange, setTimeRange] = useState<'7D' | '30D' | 'All'>('30D');
   const [newWeight, setNewWeight] = useState(userProfile.current_weight_kg.toString());
@@ -135,6 +139,35 @@ export const ProgressPage: React.FC = () => {
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-4 sm:py-6 pb-28">
+      {!isPro && (
+        <div className="bg-white rounded-3xl p-8 sm:p-10 border border-neutral-200/80 shadow-sm text-center">
+          <div className="w-14 h-14 rounded-2xl bg-neutral-100 flex items-center justify-center mx-auto mb-4">
+            <Lock size={24} className="text-neutral-900" />
+          </div>
+          <h1 className="text-2xl font-black tracking-tight text-neutral-900">
+            Progress Tracking
+          </h1>
+          <p className="text-xs text-neutral-500 mt-2 max-w-sm mx-auto">
+            Historical weight & calories trend analytics and full Progress Tracking are available
+            on the Pro plan.
+          </p>
+          <div className="mt-5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-50 rounded-full text-[11px] font-bold text-emerald-700 border border-emerald-100">
+            <Sparkles size={12} />
+            Pro Feature
+          </div>
+          <div className="mt-6">
+            <button
+              onClick={() => setCurrentRoute('subscription')}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors shadow-xs cursor-pointer"
+            >
+              Upgrade to Pro — ₹50/mo
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isPro && (
+      <>
       {/* Page Title */}
       <div className="flex items-center justify-between mb-6">
         <div>
@@ -498,6 +531,8 @@ export const ProgressPage: React.FC = () => {
             </form>
           </div>
         </div>
+      )}
+      </>
       )}
     </div>
   );

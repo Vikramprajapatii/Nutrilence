@@ -74,7 +74,7 @@ export const foodAnalysisService = {
   getWebhookUrl(): string {
     return (
       localStorage.getItem('nutrilens_n8n_webhook_url') ||
-      'https://vikramprajapati810.app.n8n.cloud/webhook/analysis_food_nutritions'
+      'http://localhost:5678/webhook/analyze-food-image'
     );
   },
 
@@ -94,7 +94,7 @@ export const foodAnalysisService = {
     if (webhookUrl && !forceDemo) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 25000); // 25s timeout
+        const timeoutId = setTimeout(() => controller.abort(), 420000); // 7 min timeout
 
         // Convert to binary (Blob) for transmission
         let body: Blob;
@@ -206,7 +206,7 @@ export const foodAnalysisService = {
         const error = err as Error;
         console.error('Error contacting n8n webhook:', error);
         if (error.name === 'AbortError') {
-          throw new Error('Analysis request timed out after 25 seconds. Please check your n8n webhook connectivity.');
+          throw new Error('Analysis request timed out after 7 minutes. Please check your n8n webhook connectivity.');
         }
         throw new Error(error.message || 'Failed to analyze meal through the n8n webhook.');
       }

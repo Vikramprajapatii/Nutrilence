@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Grey circle background -->
+  <circle cx="256" cy="256" r="256" fill="#a3a3a3"/>
+  <!-- Person silhouette: head -->
+  <circle cx="256" cy="200" r="92" fill="#e5e5e5"/>
+  <!-- Person silhouette: shoulders / body -->
+  <path d="M 118 440 C 118 348 178 300 256 300 C 334 300 394 348 394 440 Z" fill="#e5e5e5"/>
+</svg>

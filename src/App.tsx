@@ -1,9 +1,8 @@
-import React from 'react';
-import { AppProvider, useApp } from './context/AppContext';
+import React, { useEffect } from 'react';
+import { AppProvider, PROTECTED_ROUTES, PUBLIC_SITE_ROUTES, useApp } from './context/AppContext';
 import { LandingPage } from './pages/LandingPage';
 import { SignInPage } from './pages/SignInPage';
 import { SignUpPage } from './pages/SignUpPage';
-import { OnboardingPage } from './pages/OnboardingPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ScannerPage } from './pages/ScannerPage';
 import { ResultsPage } from './pages/ResultsPage';
@@ -13,14 +12,41 @@ import { ProgressPage } from './pages/ProgressPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SubscriptionPage } from './pages/SubscriptionPage';
 import { PrivacyPage } from './pages/PrivacyPage';
+import { TermsPage } from './pages/TermsPage';
+import { RefundPage } from './pages/RefundPage';
+import { ContactPage } from './pages/ContactPage';
 import { HelpPage } from './pages/HelpPage';
 import { Header } from './components/common/Header';
 import { Sidebar } from './components/common/Sidebar';
 import { BottomNav } from './components/common/BottomNav';
-import { CheckCircle2 } from 'lucide-react';
+import { PublicLayout } from './components/common/PublicLayout';
+import { Toast } from './components/common/Toast';
 
 const AppContent: React.FC = () => {
-  const { currentRoute, toastMessage } = useApp();
+  const { currentRoute, authLoading, isAuthenticated } = useApp();
+
+  // Scroll to top whenever the route changes so users always see the
+  // hero / above-the-fold section instead of landing at the footer position.
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+  }, [currentRoute]);
+
+  // Wait for the persisted Supabase session to resolve before rendering,
+  // so an authenticated user is not briefly shown the landing page.
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-neutral-200 border-t-emerald-600 animate-spin" />
+      </div>
+    );
+  }
+
+  // Safety net for the route guard: never render a protected app page for a
+  // logged-out visitor (e.g. if the session ends from another tab). Public
+  // routes are unaffected and keep opening their own pages.
+  if (!isAuthenticated && PROTECTED_ROUTES.includes(currentRoute)) {
+    return <SignInPage />;
+  }
 
   // Full-bleed standalone pages
   if (currentRoute === 'landing') {
@@ -35,11 +61,29 @@ const AppContent: React.FC = () => {
     return <SignUpPage />;
   }
 
-  if (currentRoute === 'onboarding') {
-    return <OnboardingPage />;
+  // Informational pages (Pricing, Privacy, Terms, Refund, Contact, Help).
+  // The SAME page components are reused by both layouts — only the surrounding
+  // chrome changes based on authentication, never the page itself.
+  const infoPages = (
+    <>
+      {currentRoute === 'subscription' && <SubscriptionPage />}
+      {currentRoute === 'privacy' && <PrivacyPage />}
+      {currentRoute === 'terms' && <TermsPage />}
+      {currentRoute === 'refund' && <RefundPage />}
+      {currentRoute === 'contact' && <ContactPage />}
+      {currentRoute === 'help' && <HelpPage />}
+    </>
+  );
+
+  // Logged-out visitors: informational pages use the standalone public website
+  // layout (marketing header with Sign In / Open App, no dashboard sidebar).
+  if (PUBLIC_SITE_ROUTES.includes(currentRoute) && !isAuthenticated) {
+    return <PublicLayout>{infoPages}</PublicLayout>;
   }
 
-  // In-App Shell with responsive layout
+  // In-App Shell with responsive layout. Every authenticated page — protected
+  // app pages AND the informational pages — renders here, so the dashboard
+  // sidebar and authenticated header always remain visible.
   return (
     <div className="min-h-screen bg-[#F8F9FA] flex">
       {/* Desktop Sidebar (visible on lg screens) */}
@@ -57,9 +101,7 @@ const AppContent: React.FC = () => {
           {currentRoute === 'water' && <WaterPage />}
           {currentRoute === 'progress' && <ProgressPage />}
           {currentRoute === 'settings' && <SettingsPage />}
-          {currentRoute === 'subscription' && <SubscriptionPage />}
-          {currentRoute === 'privacy' && <PrivacyPage />}
-          {currentRoute === 'help' && <HelpPage />}
+          {infoPages}
         </main>
 
         {/* Mobile Bottom Navigation (visible on < sm screens) */}
@@ -67,12 +109,7 @@ const AppContent: React.FC = () => {
       </div>
 
       {/* Global Toast Alert */}
-      {toastMessage && (
-        <div className="fixed bottom-20 sm:bottom-6 right-4 sm:right-6 z-50 bg-neutral-900 text-white text-xs font-semibold px-4 py-3 rounded-2xl shadow-xl flex items-center gap-2 border border-neutral-700/60 animate-in fade-in slide-in-from-bottom-2 duration-200">
-          <CheckCircle2 size={16} className="text-emerald-400 shrink-0" />
-          <span>{toastMessage}</span>
-        </div>
-      )}
+      <Toast />
     </div>
   );
 };

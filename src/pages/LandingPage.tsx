@@ -357,7 +357,7 @@ export const LandingPage: React.FC = () => {
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-6 text-xs text-neutral-500 font-medium">
+            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-xs text-neutral-500 font-medium">
               <button
                 onClick={() => setCurrentRoute('landing')}
                 className="hover:text-neutral-900 transition-colors"
@@ -375,6 +375,24 @@ export const LandingPage: React.FC = () => {
                 className="hover:text-neutral-900 transition-colors"
               >
                 Privacy Policy
+              </button>
+              <button
+                onClick={() => setCurrentRoute('terms')}
+                className="hover:text-neutral-900 transition-colors"
+              >
+                Terms & Conditions
+              </button>
+              <button
+                onClick={() => setCurrentRoute('refund')}
+                className="hover:text-neutral-900 transition-colors"
+              >
+                Refund & Cancellation
+              </button>
+              <button
+                onClick={() => setCurrentRoute('contact')}
+                className="hover:text-neutral-900 transition-colors"
+              >
+                Contact Us
               </button>
               <button
                 onClick={() => setCurrentRoute('help')}

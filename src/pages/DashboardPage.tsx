@@ -16,6 +16,7 @@ import { CalorieHeroCard } from '../components/dashboard/CalorieHeroCard';
 import { MacroCard } from '../components/common/MacroCard';
 import { RecentMealsList } from '../components/dashboard/RecentMealsList';
 import { DiaryEntry } from '../types';
+import { ProfileSetupModal } from '../components/common/ProfileSetupModal';
 
 export const DashboardPage: React.FC = () => {
   const {
@@ -23,7 +24,12 @@ export const DashboardPage: React.FC = () => {
     addWaterLog,
     setCurrentRoute,
     selectedDate,
+    needsProfileSetup,
   } = useApp();
+
+  // Shown until the user completes (or dismisses) the first-time setup.
+  const [setupDismissed, setSetupDismissed] = useState(false);
+  const showProfileSetup = needsProfileSetup && !setupDismissed;
 
   const [selectedMealForModal, setSelectedMealForModal] = useState<DiaryEntry | null>(null);
   const [nutritionDisplayMode, setNutritionDisplayMode] = useState<'left' | 'eaten'>('left');
@@ -196,6 +202,10 @@ export const DashboardPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {showProfileSetup && (
+        <ProfileSetupModal onClose={() => setSetupDismissed(true)} />
       )}
     </div>
   );

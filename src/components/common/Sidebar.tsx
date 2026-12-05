@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Home,
   Camera,
@@ -9,15 +9,20 @@ import {
   CreditCard,
   HelpCircle,
   ShieldCheck,
+  FileText,
+  RefreshCcw,
+  Mail,
   Plus,
   LogOut,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AppRoute } from '../../types';
 import { NUTRILENS_LOGO } from '../../services/storageService';
+import { SignOutConfirmModal } from './SignOutConfirmModal';
 
 export const Sidebar: React.FC = () => {
   const { currentRoute, setCurrentRoute, userProfile, logout } = useApp();
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
   const mainLinks: { route: AppRoute; label: string; icon: React.ReactNode }[] = [
     { route: 'dashboard', label: 'Dashboard', icon: <Home size={18} /> },
@@ -30,12 +35,16 @@ export const Sidebar: React.FC = () => {
   const secondaryLinks: { route: AppRoute; label: string; icon: React.ReactNode }[] = [
     { route: 'subscription', label: 'Subscription & Plans', icon: <CreditCard size={18} /> },
     { route: 'settings', label: 'Profile & Goals', icon: <Settings size={18} /> },
+    { route: 'contact', label: 'Contact Us', icon: <Mail size={18} /> },
     { route: 'privacy', label: 'Privacy Policy', icon: <ShieldCheck size={18} /> },
+    { route: 'terms', label: 'Terms & Conditions', icon: <FileText size={18} /> },
+    { route: 'refund', label: 'Refund & Cancellation', icon: <RefreshCcw size={18} /> },
     { route: 'help', label: 'Help & FAQ', icon: <HelpCircle size={18} /> },
   ];
 
   return (
-    <aside className="hidden lg:flex flex-col w-64 bg-white border-r border-neutral-200/80 h-screen sticky top-0 shrink-0 p-5">
+    <>
+      <aside className="hidden lg:flex flex-col w-64 bg-white border-r border-neutral-200/80 h-screen sticky top-0 shrink-0 p-5">
       {/* Brand */}
       <button
         onClick={() => setCurrentRoute('landing')}
@@ -146,13 +155,23 @@ export const Sidebar: React.FC = () => {
         </div>
 
         <button
-          onClick={logout}
+          onClick={() => setShowSignOutConfirm(true)}
           title="Sign out"
           className="p-1.5 text-neutral-400 hover:text-neutral-700 rounded-lg hover:bg-neutral-100 transition-colors"
         >
           <LogOut size={16} />
         </button>
       </div>
-    </aside>
+      </aside>
+
+      <SignOutConfirmModal
+        open={showSignOutConfirm}
+        onCancel={() => setShowSignOutConfirm(false)}
+        onConfirm={() => {
+          setShowSignOutConfirm(false);
+          logout();
+        }}
+      />
+    </>
   );
 };

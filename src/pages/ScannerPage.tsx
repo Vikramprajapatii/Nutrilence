@@ -8,16 +8,9 @@ import {
   Sparkles,
   ArrowLeft,
   SwitchCamera,
-  CheckCircle2,
-  FileImage,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { foodAnalysisService } from '../services/foodAnalysisService';
-import {
-  SAMPLE_CHICKEN_SALAD,
-  SAMPLE_SALMON_QUINOA,
-  SAMPLE_AVOCADO_TOAST,
-} from '../services/storageService';
 
 const LOADING_STEPS = [
   'Preparing your image...',
@@ -26,26 +19,12 @@ const LOADING_STEPS = [
   'Preparing your results...',
 ];
 
-const QUICK_SAMPLES = [
-  {
-    title: 'Chicken Grain Bowl',
-    calories: '520 kcal',
-    url: SAMPLE_CHICKEN_SALAD,
-  },
-  {
-    title: 'Salmon Quinoa',
-    calories: '580 kcal',
-    url: SAMPLE_SALMON_QUINOA,
-  },
-  {
-    title: 'Avocado Toast & Egg',
-    calories: '410 kcal',
-    url: SAMPLE_AVOCADO_TOAST,
-  },
-];
-
 export const ScannerPage: React.FC = () => {
-  const { setCurrentRoute, setCurrentAnalysis, userProfile } = useApp();
+  const { setCurrentRoute, setCurrentAnalysis, userProfile, scanLimit, scansUsed, recordScan } = useApp();
+
+  // Server-resolved daily credits. scanLimit is null only for Demo Mode (unmetered).
+  const creditsRemaining = scanLimit === null ? null : Math.max(scanLimit - scansUsed, 0);
+  const isPro = scanLimit !== null && scanLimit > 4;
 
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -81,6 +60,16 @@ export const ScannerPage: React.FC = () => {
     }
     return () => clearInterval(interval);
   }, [isAnalyzing]);
+
+  // The <video> element only exists while isCameraActive is true, so the stream
+  // created in startCamera() cannot be attached immediately. Wire it up once the
+  // render triggered by setIsCameraActive(true) has mounted the video element.
+  useEffect(() => {
+    if (isCameraActive && videoRef.current && streamRef.current) {
+      videoRef.current.srcObject = streamRef.current;
+      videoRef.current.play().catch(() => {});
+    }
+  }, [isCameraActive]);
 
   const startCamera = async (mode: 'user' | 'environment' = facingMode) => {
     setCameraError(null);
@@ -159,6 +148,13 @@ export const ScannerPage: React.FC = () => {
     processFile(file);
   };
 
+  const openFilePicker = () => {
+    if (!fileInputRef.current) return;
+    // Reset so picking the same file again still triggers onChange.
+    fileInputRef.current.value = '';
+    fileInputRef.current.click();
+  };
+
   const processFile = (file: File) => {
     setErrorMessage(null);
 
@@ -206,13 +202,6 @@ export const ScannerPage: React.FC = () => {
     setIsDragging(false);
   };
 
-  const handleSelectSample = (sampleUrl: string) => {
-    setSelectedImage(sampleUrl);
-    setSelectedFile(null);
-    setErrorMessage(null);
-    stopCamera();
-  };
-
   const handleClearImage = () => {
     setSelectedImage(null);
     setSelectedFile(null);
@@ -228,6 +217,16 @@ export const ScannerPage: React.FC = () => {
       return;
     }
 
+    // Enforce the daily scan credit limit (null = unlimited for Demo Mode).
+    if (creditsRemaining === 0) {
+      setErrorMessage(
+        isPro
+          ? "You've reached your daily scan limit. It resets at 12:00 AM IST."
+          : "You've reached today's free scan limit. Upgrade to Pro for 500 scans per day."
+      );
+      return;
+    }
+
     setErrorMessage(null);
     setIsAnalyzing(true);
 
@@ -238,18 +237,28 @@ export const ScannerPage: React.FC = () => {
         forceDemo: userProfile.is_demo_mode,
       });
 
+      // A successful analysis is the ONLY thing that consumes a credit.
+      // Failed / invalid / non-food scans throw above and never reach this point.
+      const allowed = await recordScan();
+      if (!allowed) {
+        setIsAnalyzing(false);
+        setErrorMessage(
+          "You've reached your daily scan limit. Upgrade to Pro for more scans."
+        );
+        return;
+      }
+
       setCurrentAnalysis(result);
       setIsAnalyzing(false);
       setCurrentRoute('results');
     } catch (err: any) {
+      // API errors and analysis failures must not consume a credit.
       setIsAnalyzing(false);
       setErrorMessage(
         err.message || 'An error occurred while contacting the AI food analysis service. Please try again.'
       );
     }
   };
-
-  const configuredWebhook = foodAnalysisService.getWebhookUrl();
 
   return (
     <div className="max-w-2xl mx-auto px-4 py-4 sm:py-6 pb-24">
@@ -264,11 +273,7 @@ export const ScannerPage: React.FC = () => {
         </button>
 
         <div className="flex items-center gap-2">
-          {!userProfile.is_demo_mode && configuredWebhook ? (
-            <span className="text-[11px] text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full font-medium border border-emerald-100 flex items-center gap-1">
-              <CheckCircle2 size={11} /> n8n Connected
-            </span>
-          ) : (
+          {userProfile.is_demo_mode && (
             <span className="text-[11px] text-neutral-600 bg-neutral-100 px-2.5 py-0.5 rounded-full font-medium">
               Demo Simulation Mode
             </span>
@@ -284,6 +289,40 @@ export const ScannerPage: React.FC = () => {
           Snap a picture of your plate or upload an image to estimate calories and macros in seconds.
         </p>
       </div>
+
+      {/* Daily scan credits (server-authoritative) */}
+      {creditsRemaining !== null && scanLimit !== null && (
+        <div
+          className={`mb-4 rounded-2xl border px-4 py-3 ${
+            creditsRemaining === 0
+              ? 'border-amber-200 bg-amber-50'
+              : 'border-neutral-200 bg-white'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-800">
+              <Sparkles size={14} className={isPro ? 'text-amber-500' : 'text-emerald-600'} />
+              {isPro ? 'Pro' : 'Free'} · {creditsRemaining}/{scanLimit} credits remaining
+            </span>
+            {creditsRemaining === 0 && !isPro && (
+              <button
+                onClick={() => setCurrentRoute('subscription')}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-neutral-950 text-white text-[11px] font-bold hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                <Sparkles size={12} className="text-amber-400" />
+                Upgrade to Pro
+              </button>
+            )}
+          </div>
+          {creditsRemaining === 0 && (
+            <p className="text-[11px] text-amber-800 mt-1.5 font-medium">
+              {isPro
+                ? "You've reached your daily scan limit. It resets at 12:00 AM IST."
+                : "You've reached today's free scan limit. Upgrade to Pro for 500 scans per day."}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* Error alert */}
       {errorMessage && (
@@ -402,7 +441,7 @@ export const ScannerPage: React.FC = () => {
               </button>
 
               <button
-                onClick={() => fileInputRef.current?.click()}
+                onClick={openFilePicker}
                 className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white border border-neutral-200 text-neutral-800 text-xs font-semibold hover:bg-neutral-50 transition-colors shadow-2xs cursor-pointer"
               >
                 <Upload size={15} />
@@ -415,16 +454,18 @@ export const ScannerPage: React.FC = () => {
                 {cameraError}
               </p>
             )}
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="hidden"
-              onChange={handleFileChange}
-            />
           </div>
         )}
+
+        {/* Hidden file picker: kept mounted at all times so "Choose different
+            photo" can reopen it even while an image is already selected. */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={handleFileChange}
+        />
 
         {/* Action Button: Analyze Food */}
         {selectedImage && !isCameraActive && (
@@ -449,7 +490,7 @@ export const ScannerPage: React.FC = () => {
 
             <div className="flex items-center justify-between text-xs text-neutral-500 pt-1">
               <button
-                onClick={() => fileInputRef.current?.click()}
+                onClick={openFilePicker}
                 className="hover:text-neutral-900 transition-colors font-medium cursor-pointer"
               >
                 Choose different photo
@@ -463,42 +504,6 @@ export const ScannerPage: React.FC = () => {
             </div>
           </div>
         )}
-      </div>
-
-      {/* Quick Test Samples */}
-      <div className="mt-8">
-        <div className="flex items-center justify-between mb-3">
-          <span className="text-xs font-bold text-neutral-900 tracking-tight flex items-center gap-1.5">
-            <FileImage size={14} className="text-neutral-500" />
-            Or try with sample meals
-          </span>
-          <span className="text-[11px] text-neutral-400">Instant test images</span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2.5 sm:gap-3">
-          {QUICK_SAMPLES.map((sample, idx) => (
-            <button
-              key={idx}
-              onClick={() => handleSelectSample(sample.url)}
-              className="group text-left bg-white rounded-2xl p-2 border border-neutral-100 shadow-2xs hover:border-neutral-300 hover:shadow-xs transition-all cursor-pointer overflow-hidden"
-            >
-              <div className="aspect-4/3 rounded-xl overflow-hidden bg-neutral-100 mb-2 border border-neutral-100">
-                <img
-                  src={sample.url}
-                  alt={sample.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                />
-              </div>
-              <p className="text-[11px] font-bold text-neutral-900 truncate">
-                {sample.title}
-              </p>
-              <p className="text-[10px] text-neutral-400 font-medium tabular-nums">
-                {sample.calories}
-              </p>
-            </button>
-          ))}
-        </div>
       </div>
     </div>
   );

@@ -2,7 +2,6 @@ export type AppRoute =
   | 'landing'
   | 'signin'
   | 'signup'
-  | 'onboarding'
   | 'dashboard'
   | 'scanner'
   | 'results'
@@ -12,6 +11,9 @@ export type AppRoute =
   | 'settings'
   | 'subscription'
   | 'privacy'
+  | 'terms'
+  | 'refund'
+  | 'contact'
   | 'help';
 
 export type MealCategory = 'breakfast' | 'lunch' | 'dinner' | 'snack';

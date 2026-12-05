@@ -4,15 +4,15 @@ import { useApp } from '../context/AppContext';
 import { NUTRILENS_LOGO } from '../services/storageService';
 
 export const SignInPage: React.FC = () => {
-  const { setCurrentRoute, updateUserProfile, loginAsDemo } = useApp();
+  const { setCurrentRoute, signIn, loginAsDemo } = useApp();
 
-  const [email, setEmail] = useState('alex.rivera@example.com');
-  const [password, setPassword] = useState('password123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
 
@@ -28,16 +28,15 @@ export const SignInPage: React.FC = () => {
 
     setIsLoading(true);
 
-    // Prepare for Supabase Auth integration; simulate clean auth cycle
-    setTimeout(() => {
+    try {
+      await signIn(email.trim(), password);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to sign in. Please try again.'
+      );
+    } finally {
       setIsLoading(false);
-      updateUserProfile({
-        email,
-        is_authenticated: true,
-        is_demo_mode: false,
-      });
-      setCurrentRoute('dashboard');
-    }, 800);
+    }
   };
 
   return (

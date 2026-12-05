@@ -40,6 +40,17 @@ export const WaterPage: React.FC = () => {
   const dayLogs = waterLogs.filter((w) => w.date === selectedDate);
   const { waterConsumed, waterGoal, waterLeft } = selectedDateStats;
 
+  // Click the hero card to flip between "Water Left" and "Water Consumed",
+  // mirroring the Dashboard Calories card.
+  const [waterDisplayMode, setWaterDisplayMode] = useState<'left' | 'consumed'>('left');
+  const toggleWaterDisplayMode = () => {
+    setWaterDisplayMode((prev) => (prev === 'left' ? 'consumed' : 'left'));
+  };
+
+  const isWaterLeftMode = waterDisplayMode === 'left';
+  const displayWaterValue = isWaterLeftMode ? Math.max(0, waterLeft) : waterConsumed;
+  const displayWaterLabel = isWaterLeftMode ? 'Water Left' : 'Water Consumed';
+
   const handleOpenTargetModal = () => {
     setTargetInput(waterGoal.toString());
     setShowTargetModal(true);
@@ -107,7 +118,10 @@ export const WaterPage: React.FC = () => {
       </div>
 
       {/* Main Hydration Hero Card */}
-      <div className="bg-white rounded-3xl p-6 sm:p-7 border border-neutral-100 shadow-xs mb-6 text-center flex flex-col items-center">
+      <div
+        onClick={toggleWaterDisplayMode}
+        className="bg-white rounded-3xl p-6 sm:p-7 border border-neutral-100 shadow-xs mb-6 text-center flex flex-col items-center cursor-pointer select-none transition-all duration-200 hover:shadow-sm"
+      >
         <div className="relative my-2">
           <NutritionRing
             current={waterConsumed}
@@ -122,18 +136,21 @@ export const WaterPage: React.FC = () => {
 
         <div className="mt-4">
           <div className="text-3xl sm:text-4xl font-extrabold text-neutral-900 tabular-nums">
-            {waterConsumed}
+            {displayWaterValue}
             <span className="text-lg font-semibold text-neutral-500 ml-1">ml</span>
           </div>
-          <p className="text-xs text-neutral-500 mt-0.5">
-            {waterLeft > 0 ? `${waterLeft} ml remaining to reach goal` : 'Daily hydration goal completed! 🎉'}
+          <p className="text-xs font-medium text-neutral-500 mt-0.5">
+            {displayWaterLabel}
           </p>
         </div>
 
         <div className="w-full max-w-xs mt-5 pt-4 border-t border-neutral-100 flex items-center justify-between text-xs text-neutral-600 tabular-nums">
           <button
             type="button"
-            onClick={handleOpenTargetModal}
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenTargetModal();
+            }}
             className="group text-left cursor-pointer hover:opacity-85 transition-opacity"
             title="Click to change daily water intake target"
           >

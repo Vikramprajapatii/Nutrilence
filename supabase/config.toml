@@ -1,0 +1,7 @@
+project_id = "gapskuzaeoklbrvwmgll"
+
+[functions.payzapi-order]
+verify_jwt = true
+
+[functions.payzapi-webhook]
+verify_jwt = false

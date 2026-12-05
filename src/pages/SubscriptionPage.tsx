@@ -1,27 +1,105 @@
-import React, { useState } from 'react';
-import { Check, Sparkles, Shield, ArrowLeft, AlertCircle } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Check, Sparkles, Shield, ArrowLeft, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { requestProfileLinksScroll } from '../utils/profileNav';
+import { paymentService } from '../services/paymentService';
+
+// Fireworks burst layout for the Pro activation celebration — a few staggered
+// bursts, each emitting radial sparks. Positions are percentages of the box.
+const FIREWORK_BURSTS: { cx: string; cy: string; delay: string; color: string }[] = [
+  { cx: '50%', cy: '44%', delay: '0.05s', color: '#34d399' },
+  { cx: '27%', cy: '58%', delay: '0.45s', color: '#60a5fa' },
+  { cx: '73%', cy: '54%', delay: '0.85s', color: '#fbbf24' },
+];
+const FIREWORK_SPARKS = Array.from({ length: 12 }, (_, i) => i);
 
 export const SubscriptionPage: React.FC = () => {
-  const { userProfile, setCurrentRoute } = useApp();
-  const [billingPeriod, setBillingPeriod] = useState<'monthly' | 'annual'>('annual');
+  const { userProfile, setCurrentRoute, updateUserProfile, showToast, isAuthenticated } = useApp();
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
-  const [selectedPlanName, setSelectedPlanName] = useState('');
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [showProCelebration, setShowProCelebration] = useState(false);
+  const celebrationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollTimer = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const handleSelectPlan = (plan: string) => {
-    setSelectedPlanName(plan);
+  // Clear any pending timers if the page is left mid-activation/celebration.
+  useEffect(() => {
+    return () => {
+      if (celebrationTimer.current) clearTimeout(celebrationTimer.current);
+      if (pollTimer.current) clearInterval(pollTimer.current);
+    };
+  }, []);
+
+  const isFree = userProfile.subscription_tier === 'free';
+
+  const handleSelectFree = () => {
+    if (!isFree) {
+      updateUserProfile({ subscription_tier: 'free' }, true);
+      showToast('You are now on the Free plan.');
+    }
+  };
+
+  const handleSelectPro = () => {
+    setCheckoutError(null);
     setShowCheckoutModal(true);
+  };
+
+  // Grants Pro locally (optimistic) and runs the celebration + redirect. The
+  // authoritative upgrade is written server-side by the Payzapi webhook.
+  const finishProActivation = () => {
+    if (pollTimer.current) clearInterval(pollTimer.current);
+    updateUserProfile({ subscription_tier: 'premium' }, true);
+    setIsProcessing(false);
+    setShowCheckoutModal(false);
+    setShowProCelebration(true);
+    if (celebrationTimer.current) clearTimeout(celebrationTimer.current);
+    celebrationTimer.current = setTimeout(() => {
+      setShowProCelebration(false);
+      setCurrentRoute('dashboard');
+    }, 3000);
+  };
+
+  // Payzapi verifies the payment server-side; poll until it reports completion.
+  const startPolling = (orderId: string, startedAt: number) => {
+    if (pollTimer.current) clearInterval(pollTimer.current);
+    pollTimer.current = setInterval(async () => {
+      if (Date.now() - startedAt > 5 * 60 * 1000) {
+        if (pollTimer.current) clearInterval(pollTimer.current);
+        setCheckoutError('We could not confirm your payment yet. It may still be processing.');
+        return;
+      }
+      const res = await paymentService.checkOrder(orderId);
+      if (res.ok && res.status === 'completed') finishProActivation();
+    }, 4000);
+  };
+
+  const handleConfirmPro = async () => {
+    setIsProcessing(true);
+    setCheckoutError(null);
+    const res = await paymentService.createProOrder();
+    if (!res.ok || !res.order_id || !res.payment_url) {
+      setIsProcessing(false);
+      setCheckoutError(res.error || 'Could not start checkout. Please try again.');
+      return;
+    }
+    // Send the customer to Payzapi's hosted UPI checkout.
+    window.open(res.payment_url, '_blank', 'noopener,noreferrer');
+    setIsProcessing(false);
+    startPolling(res.order_id, Date.now());
   };
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 sm:py-10 pb-28">
       <div className="mb-6">
         <button
-          onClick={() => setCurrentRoute('dashboard')}
+          onClick={() => {
+            requestProfileLinksScroll();
+            setCurrentRoute('settings');
+          }}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-600 hover:text-neutral-900 transition-colors"
         >
           <ArrowLeft size={16} />
-          Back to Dashboard
+          Back to Profile
         </button>
       </div>
 
@@ -36,31 +114,9 @@ export const SubscriptionPage: React.FC = () => {
           Accurate meal scans, detailed macronutrient insights, and effortless daily tracking.
         </p>
 
-        {/* Monthly vs Annual Toggle */}
-        <div className="mt-6 inline-flex items-center p-1 bg-neutral-100 rounded-2xl text-xs font-semibold">
-          <button
-            onClick={() => setBillingPeriod('monthly')}
-            className={`px-4 py-2 rounded-xl transition-all ${
-              billingPeriod === 'monthly'
-                ? 'bg-white text-neutral-900 shadow-2xs'
-                : 'text-neutral-500 hover:text-neutral-900'
-            }`}
-          >
-            Monthly billing
-          </button>
-          <button
-            onClick={() => setBillingPeriod('annual')}
-            className={`px-4 py-2 rounded-xl transition-all flex items-center gap-1.5 ${
-              billingPeriod === 'annual'
-                ? 'bg-white text-neutral-900 shadow-2xs'
-                : 'text-neutral-500 hover:text-neutral-900'
-            }`}
-          >
-            <span>Annual billing</span>
-            <span className="text-[10px] bg-emerald-100 text-emerald-800 font-bold px-1.5 py-0.5 rounded-md">
-              Save 20%
-            </span>
-          </button>
+        {/* Billing note: monthly only */}
+        <div className="mt-6 inline-flex items-center gap-1.5 px-3 py-1.5 bg-neutral-100 rounded-full text-[11px] font-semibold text-neutral-600">
+          Monthly Pro Membership
         </div>
       </div>
 
@@ -68,19 +124,19 @@ export const SubscriptionPage: React.FC = () => {
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-3xl mx-auto">
         {/* FREE PLAN */}
         <div className="bg-white rounded-3xl p-6 sm:p-8 border border-neutral-200/80 shadow-xs flex flex-col justify-between relative">
-          {userProfile.subscription_tier === 'free' && (
+          {isFree && (
             <div className="absolute top-5 right-5 text-[11px] font-bold text-neutral-600 bg-neutral-100 px-2.5 py-0.5 rounded-full">
               Current Plan
             </div>
           )}
 
           <div>
-            <h3 className="text-lg font-bold text-neutral-900">Free Tier</h3>
+            <h3 className="text-lg font-bold text-neutral-900">Free</h3>
             <p className="text-xs text-neutral-500 mt-1">Essential everyday calorie tracking</p>
 
             <div className="my-6">
               <span className="text-3xl sm:text-4xl font-extrabold text-neutral-900 tabular-nums">
-                $0
+                ₹0
               </span>
               <span className="text-xs text-neutral-500 font-medium ml-1">/ forever</span>
             </div>
@@ -88,7 +144,7 @@ export const SubscriptionPage: React.FC = () => {
             <ul className="space-y-3 text-xs text-neutral-700">
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-neutral-900 shrink-0" />
-                <span>Up to 5 AI photo scans per day</span>
+                <span>4 AI food image scans</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-neutral-900 shrink-0" />
@@ -96,26 +152,37 @@ export const SubscriptionPage: React.FC = () => {
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-neutral-900 shrink-0" />
-                <span>Food diary with breakfast, lunch, dinner & snacks</span>
+                <span>Food Diary with Breakfast, Lunch, Dinner & Snacks</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-neutral-900 shrink-0" />
-                <span>Hydration water tracker</span>
+                <span>Hydration Water Tracker</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check size={16} className="text-neutral-900 shrink-0" />
+                <span>Dashboard access</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <X size={16} className="text-neutral-300 shrink-0" />
+                <span className="text-neutral-400 line-through">Progress Tracking</span>
               </li>
             </ul>
           </div>
 
-          <div className="mt-8 pt-4 border-t border-neutral-100">
-            <button
-              disabled={userProfile.subscription_tier === 'free'}
-              className="w-full py-3 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-800 disabled:opacity-50 cursor-default"
-            >
-              {userProfile.subscription_tier === 'free' ? 'Active Plan' : 'Downgrade to Free'}
-            </button>
-          </div>
+          {!(isAuthenticated && !isFree) && (
+            <div className="mt-8 pt-4 border-t border-neutral-100">
+              <button
+                onClick={handleSelectFree}
+                disabled={isFree || !isAuthenticated}
+                className="w-full py-3 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:bg-neutral-50 transition-colors"
+              >
+                {isFree ? 'Active Plan' : 'Downgrade to Free'}
+              </button>
+            </div>
+          )}
         </div>
 
-        {/* PRO / PREMIUM PLAN */}
+        {/* PRO PLAN */}
         <div className="bg-neutral-950 text-white rounded-3xl p-6 sm:p-8 shadow-xl flex flex-col justify-between relative overflow-hidden">
           <div className="absolute -top-12 -right-12 w-32 h-32 bg-emerald-500/10 rounded-full blur-2xl pointer-events-none" />
 
@@ -124,54 +191,66 @@ export const SubscriptionPage: React.FC = () => {
               <Sparkles size={13} />
               Recommended
             </span>
+            {!isFree && (
+              <span className="text-[11px] font-bold text-emerald-400 bg-emerald-400/10 px-2.5 py-0.5 rounded-full">
+                Current Plan
+              </span>
+            )}
           </div>
 
           <div>
-            <h3 className="text-lg font-bold text-white">Pro Unlimited</h3>
+            <h3 className="text-lg font-bold text-white">Pro</h3>
             <p className="text-xs text-neutral-400 mt-1">For dedicated health & body transformation</p>
 
             <div className="my-6">
               <span className="text-3xl sm:text-4xl font-extrabold text-white tabular-nums">
-                {billingPeriod === 'annual' ? '$7.99' : '$9.99'}
+                ₹50
               </span>
               <span className="text-xs text-neutral-400 font-medium ml-1">/ month</span>
-              {billingPeriod === 'annual' && (
-                <span className="block text-[11px] text-emerald-400 font-medium mt-1">
-                  Billed annually ($95.88/yr)
-                </span>
-              )}
+              <span className="block text-[11px] text-neutral-500 font-medium mt-1">
+                Billed monthly
+              </span>
             </div>
 
             <ul className="space-y-3 text-xs text-neutral-300">
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-emerald-400 shrink-0" />
-                <span><strong>Unlimited</strong> AI photo nutrition scans</span>
+                <span><strong>Unlimited</strong> AI food image scans</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-emerald-400 shrink-0" />
-                <span>Sub-ingredient micro breakdown & portion editing</span>
+                <span>Daily calorie & macro goal tracker</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-emerald-400 shrink-0" />
-                <span>Full historical weight & calorie trend analytics</span>
+                <span>Food Diary with Breakfast, Lunch, Dinner & Snacks</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-emerald-400 shrink-0" />
-                <span>Direct n8n webhook API integration access</span>
+                <span>Hydration Water Tracker</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Check size={16} className="text-emerald-400 shrink-0" />
-                <span>Priority AI queue with sub-second response times</span>
+                <span>Dashboard access</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check size={16} className="text-emerald-400 shrink-0" />
+                <span>Full historical weight & calories trend analytics</span>
+              </li>
+              <li className="flex items-center gap-2.5">
+                <Check size={16} className="text-emerald-400 shrink-0" />
+                <span>Complete Progress Tracking page access</span>
               </li>
             </ul>
           </div>
 
           <div className="mt-8 pt-4 border-t border-neutral-800">
             <button
-              onClick={() => handleSelectPlan('Pro Unlimited')}
-              className="w-full py-3.5 rounded-xl bg-white text-neutral-950 hover:bg-neutral-100 text-xs font-bold transition-all shadow-md cursor-pointer"
+              onClick={handleSelectPro}
+              disabled={!isAuthenticated}
+              className="w-full py-3.5 rounded-xl bg-white text-neutral-950 hover:bg-neutral-100 text-xs font-bold transition-all shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              Upgrade to Pro
+              {!isFree ? 'Active Plan' : 'Upgrade to Pro'}
             </button>
           </div>
         </div>
@@ -179,36 +258,125 @@ export const SubscriptionPage: React.FC = () => {
 
       {/* Integration Disclaimer */}
       <div className="mt-8 max-w-xl mx-auto p-4 bg-neutral-100/70 border border-neutral-200/60 rounded-2xl text-[11px] text-neutral-500 leading-relaxed text-center">
-        Subscription pricing and limits are configurable in settings. Actual recurring payment
-        processing requires connection to a verified payment provider (such as Stripe or LemonSqueezy).
+        The Pro plan is billed monthly at ₹50 via a secure UPI checkout (FamPay). Your account is
+        upgraded automatically once the payment is verified on our server.
       </div>
 
-      {/* Payment Provider Checkout Notice Modal */}
+      {/* Checkout Confirmation Modal */}
       {showCheckoutModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-neutral-100 animate-in fade-in zoom-in-95">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-neutral-100 animate-in zoom-in-95 duration-200">
             <div className="w-12 h-12 rounded-2xl bg-neutral-100 flex items-center justify-center mb-4 text-neutral-900">
               <Shield size={24} />
             </div>
 
             <h3 className="text-lg font-bold text-neutral-900 mb-2">
-              Payment Gateway Integration
+              Upgrade to Pro
             </h3>
-            <p className="text-xs text-neutral-600 leading-relaxed mb-4">
-              You selected the <strong>{selectedPlanName}</strong> plan ({billingPeriod} billing).
+            <p className="text-xs text-neutral-600 leading-relaxed mb-2">
+              You selected the <strong>Pro</strong> plan.
+            </p>
+            <p className="text-2xl font-extrabold text-neutral-900 mb-4">
+              ₹50<span className="text-sm font-medium text-neutral-500">/month</span>
             </p>
             <p className="text-xs text-neutral-500 leading-relaxed mb-6">
-              In production mode, clicking this checkout button connects to your live Stripe /
-              payment gateway checkout session. To preserve security and honesty, subscriptions are
-              never simulated as paid without verified payment confirmation from the actual payment provider.
+              You'll be redirected to a secure UPI checkout to pay ₹50. Your Pro access activates
+              automatically once the payment is verified.
             </p>
+            {checkoutError && (
+              <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-100 rounded-xl p-2.5 mb-4 font-medium">
+                {checkoutError}
+              </p>
+            )}
 
-            <button
-              onClick={() => setShowCheckoutModal(false)}
-              className="w-full py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors"
-            >
-              Understood
-            </button>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowCheckoutModal(false)}
+                className="flex-1 py-3 bg-neutral-100 text-neutral-700 rounded-xl text-xs font-bold hover:bg-neutral-200 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmPro}
+                disabled={isProcessing}
+                className="flex-1 py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors cursor-pointer disabled:opacity-60"
+              >
+                {isProcessing ? 'Activating…' : 'Activate Pro — ₹50/mo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Pro Activation Celebration — small centered popup with fireworks */}
+      {showProCelebration && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-6 bg-neutral-950/30 animate-in fade-in duration-200">
+          <div className="w-full max-w-xs bg-white rounded-3xl shadow-2xl border border-neutral-100 px-5 pt-5 pb-6 text-center animate-in zoom-in-95 duration-300">
+            {/* Fireworks stage */}
+            <div className="relative h-28 rounded-2xl overflow-hidden bg-neutral-950 mb-4">
+              <div className="absolute inset-0 bg-gradient-to-b from-neutral-900/0 via-neutral-900/0 to-emerald-500/10" />
+              {FIREWORK_BURSTS.map((burst, bi) => (
+                <div
+                  key={bi}
+                  className="absolute"
+                  style={{ left: burst.cx, top: burst.cy }}
+                >
+                  {/* Expanding glow ring */}
+                  <span
+                    className="absolute block rounded-full border"
+                    style={{
+                      left: 0,
+                      top: 0,
+                      width: 34,
+                      height: 34,
+                      borderColor: burst.color,
+                      animation: `nlFireworkRing 0.9s ease-out ${burst.delay} both`,
+                    }}
+                  />
+                  {/* Bright core */}
+                  <span
+                    className="absolute block w-1.5 h-1.5 rounded-full"
+                    style={{
+                      left: 0,
+                      top: 0,
+                      background: burst.color,
+                      boxShadow: `0 0 10px ${burst.color}`,
+                      animation: `nlFireworkCore 0.9s ease-out ${burst.delay} both`,
+                    }}
+                  />
+                  {/* Radial sparks */}
+                  {FIREWORK_SPARKS.map((s) => {
+                    const angle = (s / FIREWORK_SPARKS.length) * Math.PI * 2;
+                    const dist = 24 + (s % 2) * 12;
+                    const dx = `${Math.round(Math.cos(angle) * dist)}px`;
+                    const dy = `${Math.round(Math.sin(angle) * dist)}px`;
+                    return (
+                      <span
+                        key={s}
+                        className="absolute block w-1 h-1 rounded-full"
+                        style={
+                          {
+                            left: 0,
+                            top: 0,
+                            background: burst.color,
+                            '--dx': dx,
+                            '--dy': dy,
+                            animation: `nlFireworkSpark 0.9s ease-out ${burst.delay} both`,
+                          } as React.CSSProperties
+                        }
+                      />
+                    );
+                  })}
+                </div>
+              ))}
+            </div>
+
+            <h3 className="text-lg font-black tracking-tight text-neutral-900">
+              Thank You for Going Pro!
+            </h3>
+            <p className="text-xs text-neutral-500 mt-1.5 leading-relaxed">
+              You now have unlimited AI scans and full progress tracking.
+            </p>
           </div>
         </div>
       )}

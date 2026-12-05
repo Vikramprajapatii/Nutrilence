@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   User,
   Sliders,
@@ -19,14 +19,25 @@ import {
   Dumbbell,
   Camera,
   Upload,
+  AlertCircle,
+  Mail,
+  FileText,
+  RefreshCcw,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { foodAnalysisService } from '../services/foodAnalysisService';
 import { ActivityLevel, NutritionGoalType, UnitSystem } from '../types';
 import { calculatePersonalizedNutrition } from '../utils/nutritionCalculator';
+import { SignOutConfirmModal } from '../components/common/SignOutConfirmModal';
+import {
+  PROFILE_LINKS_SECTION_ID,
+  isProfileLinksScrollPending,
+  clearProfileLinksScroll,
+} from '../utils/profileNav';
 
 export const SettingsPage: React.FC = () => {
-  const { userProfile, updateUserProfile, setCurrentRoute, logout, selectedDateStats } = useApp();
+  const { userProfile, updateUserProfile, setCurrentRoute, logout, selectedDateStats, uploadAvatar, showToast } =
+    useApp();
 
   const [name, setName] = useState(userProfile.display_name);
   const [age, setAge] = useState(userProfile.age.toString());
@@ -40,23 +51,151 @@ export const SettingsPage: React.FC = () => {
   const [isAutoCalculated, setIsAutoCalculated] = useState<boolean>(userProfile.is_auto_calculated_targets ?? true);
   const [isDemoMode, setIsDemoMode] = useState<boolean>(userProfile.is_demo_mode);
 
+  // ---- Personal Metrics: validation + debounced auto-save ----
+  const metricsSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const metricsResetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const metricsDidMount = useRef(false);
+  const [metricsSaveStatus, setMetricsSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+  // Prevents a background-refresh adoption from re-triggering the debounced save.
+  const suppressMetricsAutoSave = useRef(false);
+  // Snapshot of the previously-synced profile, used to detect external changes.
+  const syncedProfileRef = useRef(userProfile);
+
+  const cwNum = parseFloat(currentWeight);
+  const twNum = parseFloat(targetWeight);
+  const ageNum = parseInt(age, 10);
+
+  const metricsErrors = useMemo(() => {
+    const e: Record<string, string> = {};
+    if (!name.trim()) e.name = 'Please enter your name.';
+    if (!age || isNaN(ageNum) || ageNum < 5 || ageNum > 120)
+      e.age = 'Enter a valid age (5–120).';
+    const h = parseFloat(height);
+    if (!height || isNaN(h) || h < 20 || h > 300) e.height = 'Enter a valid height (20–300 cm).';
+    if (!currentWeight || isNaN(cwNum) || cwNum < 10 || cwNum > 300)
+      e.currentWeight = 'Enter a valid weight (10–300 kg).';
+    if (!targetWeight || isNaN(twNum) || twNum < 10 || twNum > 300)
+      e.targetWeight = 'Enter a valid target (10–300 kg).';
+    if (!e.currentWeight && !e.targetWeight) {
+      const diff = Math.abs(cwNum - twNum);
+      if (goalType === 'lose_weight' && twNum >= cwNum)
+        e.targetWeight = 'To lose weight, target must be lower than current weight.';
+      else if (goalType === 'maintain' && diff > 5)
+        e.targetWeight = 'For maintenance, target should be within ±5 kg of current weight.';
+      else if (goalType === 'build_muscle' && twNum <= cwNum)
+        e.targetWeight = 'To gain weight, target must be higher than current weight.';
+    }
+    return e;
+  }, [name, age, ageNum, height, currentWeight, targetWeight, goalType, cwNum, twNum]);
+
+  const metricsValid = Object.keys(metricsErrors).length === 0;
+
+  // Refs always hold the latest values so the unmount flush can persist them.
+  const latestMetrics = useRef({ name, age, height, currentWeight, targetWeight, goalType });
+  latestMetrics.current = { name, age, height, currentWeight, targetWeight, goalType };
+  const latestValid = useRef(metricsValid);
+  latestValid.current = metricsValid;
+
+  // Persists the current Personal Metrics to centralized state (→ localStorage).
+  const flushMetrics = () => {
+    if (!latestValid.current) return;
+    const m = latestMetrics.current;
+    updateUserProfile(
+      {
+        display_name: m.name.trim(),
+        age: parseInt(m.age, 10),
+        height_cm: parseFloat(m.height),
+        current_weight_kg: parseFloat(m.currentWeight),
+        target_weight_kg: parseFloat(m.targetWeight),
+        goal_type: m.goalType,
+      },
+      true
+    );
+  };
+
+  // Debounced auto-save for Personal Metrics.
+  useEffect(() => {
+    if (suppressMetricsAutoSave.current) {
+      // Values were just adopted from a background refresh — nothing to save.
+      suppressMetricsAutoSave.current = false;
+      return;
+    }
+    if (!metricsDidMount.current) {
+      metricsDidMount.current = true;
+      return;
+    }
+    if (metricsSaveTimer.current) clearTimeout(metricsSaveTimer.current);
+    if (metricsResetTimer.current) clearTimeout(metricsResetTimer.current);
+
+    if (!metricsValid) {
+      setMetricsSaveStatus('idle');
+      return;
+    }
+
+    setMetricsSaveStatus('saving');
+    metricsSaveTimer.current = setTimeout(() => {
+      flushMetrics();
+      setMetricsSaveStatus('saved');
+      metricsResetTimer.current = setTimeout(() => setMetricsSaveStatus('idle'), 1800);
+    }, 650);
+
+    return () => {
+      if (metricsSaveTimer.current) clearTimeout(metricsSaveTimer.current);
+      if (metricsResetTimer.current) clearTimeout(metricsResetTimer.current);
+    };
+  }, [name, age, height, currentWeight, targetWeight, goalType, metricsValid]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Flush any pending save on unmount so navigating away never loses edits.
+  useEffect(() => {
+    return () => {
+      if (metricsSaveTimer.current) {
+        clearTimeout(metricsSaveTimer.current);
+        flushMetrics();
+      }
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Profile Avatar Modal
   const [showAvatarModal, setShowAvatarModal] = useState(false);
+  const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+
+  // When arriving via an information page's "Back to Profile" button, scroll
+  // down to the navigation-links section instead of landing at the top.
+  useEffect(() => {
+    if (!isProfileLinksScrollPending()) return;
+    // Defer so the app's route-change scroll-to-top effect runs first, then
+    // bring the links section into view.
+    const timer = setTimeout(() => {
+      document
+        .getElementById(PROFILE_LINKS_SECTION_ID)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      clearProfileLinksScroll();
+    }, 80);
+    return () => clearTimeout(timer);
+  }, []);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const cameraInputRef = React.useRef<HTMLInputElement>(null);
 
   const handleAvatarChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        updateUserProfile({
-          avatar_url: reader.result as string,
-        });
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onloadend = async () => {
+      try {
+        // Upload to Storage (owned folder) and store the resulting public URL,
+        // rather than persisting a large base64 data URL in the database.
+        const url = await uploadAvatar(reader.result as string);
+        updateUserProfile({ avatar_url: url }, true);
+        showToast('Profile photo updated');
         setShowAvatarModal(false);
-      };
-      reader.readAsDataURL(file);
-    }
+      } catch (err) {
+        console.warn('Failed to upload profile photo', err);
+        showToast('Could not update your profile photo. Please try again.', 'error');
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   // Nutrition targets
@@ -66,6 +205,122 @@ export const SettingsPage: React.FC = () => {
   const [fatGoal, setFatGoal] = useState(userProfile.daily_fat_goal_g.toString());
   const [waterGoal, setWaterGoal] = useState(userProfile.daily_water_goal_ml.toString());
 
+  // ── Mirror background Supabase refreshes into the form ────────────────────
+  // A value edited directly in the Supabase Dashboard (or by another device) is
+  // picked up by the context's refresh/Realtime layer and lands in `userProfile`.
+  // Copy those new values into the form so the fields always show the database
+  // truth — but never overwrite a field the user has edited locally and not yet
+  // saved: a field is only replaced while it still holds the previously-synced
+  // value (i.e. the user has not diverged from it).
+  useEffect(() => {
+    const prev = syncedProfileRef.current;
+    if (prev === userProfile) return;
+    syncedProfileRef.current = userProfile;
+
+    const str = (v: unknown) => (v == null ? '' : String(v));
+    let metricsChanged = false;
+
+    // Personal Metrics (debounced auto-save fields).
+    if (userProfile.display_name !== prev.display_name && name === str(prev.display_name)) {
+      setName(str(userProfile.display_name));
+      metricsChanged = true;
+    }
+    if (userProfile.age !== prev.age && age === str(prev.age)) {
+      setAge(str(userProfile.age));
+      metricsChanged = true;
+    }
+    if (userProfile.height_cm !== prev.height_cm && height === str(prev.height_cm)) {
+      setHeight(str(userProfile.height_cm));
+      metricsChanged = true;
+    }
+    if (
+      userProfile.current_weight_kg !== prev.current_weight_kg &&
+      currentWeight === str(prev.current_weight_kg)
+    ) {
+      setCurrentWeight(str(userProfile.current_weight_kg));
+      metricsChanged = true;
+    }
+    if (
+      userProfile.target_weight_kg !== prev.target_weight_kg &&
+      targetWeight === str(prev.target_weight_kg)
+    ) {
+      setTargetWeight(str(userProfile.target_weight_kg));
+      metricsChanged = true;
+    }
+    if (userProfile.goal_type !== prev.goal_type && goalType === prev.goal_type) {
+      setGoalType(userProfile.goal_type);
+      metricsChanged = true;
+    }
+
+    // Other account preferences (saved only on explicit submit).
+    if (userProfile.activity_level !== prev.activity_level && activityLevel === prev.activity_level)
+      setActivityLevel(userProfile.activity_level);
+    if (userProfile.unit_system !== prev.unit_system && unitSystem === prev.unit_system)
+      setUnitSystem(userProfile.unit_system);
+    const prevWorkouts = prev.workouts_per_week ?? 4;
+    if (
+      (userProfile.workouts_per_week ?? 4) !== prevWorkouts &&
+      workoutsPerWeek === prevWorkouts
+    )
+      setWorkoutsPerWeek(userProfile.workouts_per_week ?? 4);
+    const prevAuto = prev.is_auto_calculated_targets ?? true;
+    if (
+      (userProfile.is_auto_calculated_targets ?? true) !== prevAuto &&
+      isAutoCalculated === prevAuto
+    )
+      setIsAutoCalculated(userProfile.is_auto_calculated_targets ?? true);
+    if (userProfile.is_demo_mode !== prev.is_demo_mode && isDemoMode === prev.is_demo_mode)
+      setIsDemoMode(userProfile.is_demo_mode);
+
+    // Daily nutrition & water targets.
+    if (
+      userProfile.daily_calorie_goal !== prev.daily_calorie_goal &&
+      calorieGoal === str(prev.daily_calorie_goal)
+    )
+      setCalorieGoal(str(userProfile.daily_calorie_goal));
+    if (
+      userProfile.daily_protein_goal_g !== prev.daily_protein_goal_g &&
+      proteinGoal === str(prev.daily_protein_goal_g)
+    )
+      setProteinGoal(str(userProfile.daily_protein_goal_g));
+    if (
+      userProfile.daily_carbs_goal_g !== prev.daily_carbs_goal_g &&
+      carbsGoal === str(prev.daily_carbs_goal_g)
+    )
+      setCarbsGoal(str(userProfile.daily_carbs_goal_g));
+    if (
+      userProfile.daily_fat_goal_g !== prev.daily_fat_goal_g &&
+      fatGoal === str(prev.daily_fat_goal_g)
+    )
+      setFatGoal(str(userProfile.daily_fat_goal_g));
+    if (
+      userProfile.daily_water_goal_ml !== prev.daily_water_goal_ml &&
+      waterGoal === str(prev.daily_water_goal_ml)
+    )
+      setWaterGoal(str(userProfile.daily_water_goal_ml));
+
+    // Adopted metric values came from the database — do not echo them back.
+    if (metricsChanged) suppressMetricsAutoSave.current = true;
+  }, [
+    userProfile,
+    name,
+    age,
+    height,
+    currentWeight,
+    targetWeight,
+    goalType,
+    activityLevel,
+    unitSystem,
+    workoutsPerWeek,
+    isAutoCalculated,
+    isDemoMode,
+    calorieGoal,
+    proteinGoal,
+    carbsGoal,
+    fatGoal,
+    waterGoal,
+  ]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Generate Calories Pop-up Modal state & questionnaire answers
   const [showGenerateModal, setShowGenerateModal] = useState(false);
   const [modalWorkouts, setModalWorkouts] = useState<number>(workoutsPerWeek);
@@ -73,7 +328,7 @@ export const SettingsPage: React.FC = () => {
   const [modalWeight, setModalWeight] = useState<string>(currentWeight);
   const [modalGoal, setModalGoal] = useState<NutritionGoalType>(goalType);
   const [modalAge, setModalAge] = useState<string>(age);
-  const [modalGender, setModalGender] = useState<'male' | 'female' | 'other'>(userProfile.gender || 'female');
+  const [modalGender, setModalGender] = useState<'male' | 'female' | 'other'>('male');
   const [modalActivity, setModalActivity] = useState<ActivityLevel>(activityLevel);
 
   // Live BMR & TDEE calculation for transparency and knowing calories, protein, carbs, fat
@@ -95,7 +350,7 @@ export const SettingsPage: React.FC = () => {
     setModalWeight(currentWeight);
     setModalGoal(goalType);
     setModalAge(age);
-    setModalGender(userProfile.gender || 'female');
+    setModalGender(userProfile.gender);
     setModalActivity(activityLevel);
     setShowGenerateModal(true);
   };
@@ -234,9 +489,31 @@ export const SettingsPage: React.FC = () => {
 
         {/* Personal Details */}
         <div className="bg-white rounded-3xl p-5 sm:p-6 border border-neutral-100 shadow-xs space-y-4">
-          <div className="flex items-center gap-2 text-xs font-bold text-neutral-900 uppercase tracking-wider">
-            <User size={15} />
-            <span>Personal Metrics</span>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold text-neutral-900 uppercase tracking-wider">
+              <User size={15} />
+              <span>Personal Metrics</span>
+            </div>
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+              {metricsSaveStatus === 'saving' && (
+                <span className="text-amber-600 flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
+                  Saving...
+                </span>
+              )}
+              {metricsSaveStatus === 'saved' && (
+                <span className="text-emerald-600 flex items-center gap-1">
+                  <CheckCircle2 size={13} />
+                  Saved
+                </span>
+              )}
+              {metricsSaveStatus === 'idle' && !metricsValid && (
+                <span className="text-rose-500 flex items-center gap-1">
+                  <AlertCircle size={13} />
+                  Fix errors
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -246,8 +523,15 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
+                className={`w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border font-medium focus:outline-hidden transition-colors ${
+                  metricsErrors.name
+                    ? 'border-rose-300 focus:border-rose-500'
+                    : 'border-neutral-200 focus:border-neutral-900'
+                }`}
               />
+              {metricsErrors.name && (
+                <p className="text-[11px] text-rose-600 mt-1">{metricsErrors.name}</p>
+              )}
             </div>
 
             <div>
@@ -256,8 +540,15 @@ export const SettingsPage: React.FC = () => {
                 type="number"
                 value={age}
                 onChange={(e) => setAge(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium tabular-nums"
+                className={`w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border font-medium tabular-nums focus:outline-hidden transition-colors ${
+                  metricsErrors.age
+                    ? 'border-rose-300 focus:border-rose-500'
+                    : 'border-neutral-200 focus:border-neutral-900'
+                }`}
               />
+              {metricsErrors.age && (
+                <p className="text-[11px] text-rose-600 mt-1">{metricsErrors.age}</p>
+              )}
             </div>
 
             <div>
@@ -266,8 +557,15 @@ export const SettingsPage: React.FC = () => {
                 type="number"
                 value={height}
                 onChange={(e) => setHeight(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium tabular-nums"
+                className={`w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border font-medium tabular-nums focus:outline-hidden transition-colors ${
+                  metricsErrors.height
+                    ? 'border-rose-300 focus:border-rose-500'
+                    : 'border-neutral-200 focus:border-neutral-900'
+                }`}
               />
+              {metricsErrors.height && (
+                <p className="text-[11px] text-rose-600 mt-1">{metricsErrors.height}</p>
+              )}
             </div>
 
             <div>
@@ -277,8 +575,15 @@ export const SettingsPage: React.FC = () => {
                 step="0.1"
                 value={currentWeight}
                 onChange={(e) => setCurrentWeight(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium tabular-nums"
+                className={`w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border font-medium tabular-nums focus:outline-hidden transition-colors ${
+                  metricsErrors.currentWeight
+                    ? 'border-rose-300 focus:border-rose-500'
+                    : 'border-neutral-200 focus:border-neutral-900'
+                }`}
               />
+              {metricsErrors.currentWeight && (
+                <p className="text-[11px] text-rose-600 mt-1">{metricsErrors.currentWeight}</p>
+              )}
             </div>
 
             <div>
@@ -288,8 +593,15 @@ export const SettingsPage: React.FC = () => {
                 step="0.1"
                 value={targetWeight}
                 onChange={(e) => setTargetWeight(e.target.value)}
-                className="w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium tabular-nums"
+                className={`w-full px-3.5 py-2.5 bg-neutral-50 rounded-xl border font-medium tabular-nums focus:outline-hidden transition-colors ${
+                  metricsErrors.targetWeight
+                    ? 'border-rose-300 focus:border-rose-500'
+                    : 'border-neutral-200 focus:border-neutral-900'
+                }`}
               />
+              {metricsErrors.targetWeight && (
+                <p className="text-[11px] text-rose-600 mt-1">{metricsErrors.targetWeight}</p>
+              )}
             </div>
 
             <div>
@@ -557,7 +869,10 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Navigation links & Sign out */}
-      <div className="bg-white rounded-3xl p-4 border border-neutral-100 shadow-xs mt-6 divide-y divide-neutral-100">
+      <div
+        id={PROFILE_LINKS_SECTION_ID}
+        className="bg-white rounded-3xl p-4 border border-neutral-100 shadow-xs mt-6 divide-y divide-neutral-100"
+      >
         <button
           onClick={() => setCurrentRoute('subscription')}
           className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-neutral-800 hover:text-neutral-950 transition-colors"
@@ -565,6 +880,17 @@ export const SettingsPage: React.FC = () => {
           <div className="flex items-center gap-2.5">
             <CreditCard size={16} className="text-neutral-500" />
             <span>Subscription & Billing</span>
+          </div>
+          <span className="text-neutral-400">View</span>
+        </button>
+
+        <button
+          onClick={() => setCurrentRoute('contact')}
+          className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-neutral-800 hover:text-neutral-950 transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <Mail size={16} className="text-neutral-500" />
+            <span>Contact Us</span>
           </div>
           <span className="text-neutral-400">View</span>
         </button>
@@ -581,6 +907,28 @@ export const SettingsPage: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setCurrentRoute('terms')}
+          className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-neutral-800 hover:text-neutral-950 transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <FileText size={16} className="text-neutral-500" />
+            <span>Terms & Conditions</span>
+          </div>
+          <span className="text-neutral-400">Read</span>
+        </button>
+
+        <button
+          onClick={() => setCurrentRoute('refund')}
+          className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-neutral-800 hover:text-neutral-950 transition-colors"
+        >
+          <div className="flex items-center gap-2.5">
+            <RefreshCcw size={16} className="text-neutral-500" />
+            <span>Refund & Cancellation</span>
+          </div>
+          <span className="text-neutral-400">Read</span>
+        </button>
+
+        <button
           onClick={() => setCurrentRoute('help')}
           className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-neutral-800 hover:text-neutral-950 transition-colors"
         >
@@ -592,7 +940,7 @@ export const SettingsPage: React.FC = () => {
         </button>
 
         <button
-          onClick={logout}
+          onClick={() => setShowSignOutConfirm(true)}
           className="w-full py-3 px-2 flex items-center gap-2.5 text-xs font-semibold text-rose-600 hover:text-rose-700 transition-colors"
         >
           <LogOut size={16} />
@@ -731,7 +1079,12 @@ export const SettingsPage: React.FC = () => {
                   <label className="block font-semibold text-neutral-800 mb-1">Gender</label>
                   <select
                     value={modalGender}
-                    onChange={(e) => setModalGender(e.target.value as any)}
+                    onChange={(e) => {
+                      const g = e.target.value as 'male' | 'female' | 'other';
+                      setModalGender(g);
+                      // Persist the explicit gender change to the account.
+                      updateUserProfile({ gender: g });
+                    }}
                     className="w-full px-3 py-2 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-semibold"
                   >
                     <option value="female">Female</option>
@@ -905,6 +1258,16 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* Sign Out Confirmation Modal */}
+      <SignOutConfirmModal
+        open={showSignOutConfirm}
+        onCancel={() => setShowSignOutConfirm(false)}
+        onConfirm={() => {
+          setShowSignOutConfirm(false);
+          logout();
+        }}
+      />
     </div>
   );
 };
