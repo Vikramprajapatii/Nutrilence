@@ -10,7 +10,6 @@ import {
   SwitchCamera,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { foodAnalysisService } from '../services/foodAnalysisService';
 
 const LOADING_STEPS = [
   'Preparing your image...',
@@ -20,22 +19,38 @@ const LOADING_STEPS = [
 ];
 
 export const ScannerPage: React.FC = () => {
-  const { setCurrentRoute, setCurrentAnalysis, userProfile, scanLimit, scansUsed, recordScan } = useApp();
+  const {
+    setCurrentRoute,
+    userProfile,
+    scanLimit,
+    scansUsed,
+    scannerImage,
+    scannerImageFile,
+    setScannerImage,
+    clearScannerImage,
+    scanPhase,
+    scanError,
+    scanNonFood,
+    startScanAnalysis,
+    dismissScanError,
+    dismissScanNonFood,
+  } = useApp();
 
   // Server-resolved daily credits. scanLimit is null only for Demo Mode (unmetered).
   const creditsRemaining = scanLimit === null ? null : Math.max(scanLimit - scansUsed, 0);
   const isPro = scanLimit !== null && scanLimit > 4;
 
-  const [selectedImage, setSelectedImage] = useState<string | null>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [isCameraActive, setIsCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [facingMode, setFacingMode] = useState<'user' | 'environment'>('environment');
 
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
+  const [loadingStepIdx, setLoadingStepIdx] = useState(0);
+
+  // Analysis is owned by the global store so it survives navigation. Only the
+  // cosmetic step rotation stays local (recomputed when the page remounts).
+  const isAnalyzing = scanPhase === 'analyzing';
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -137,8 +152,7 @@ export const ScannerPage: React.FC = () => {
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.88);
-    setSelectedImage(dataUrl);
-    setSelectedFile(null);
+    setScannerImage(dataUrl, null);
     stopCamera();
   };
 
@@ -173,8 +187,7 @@ export const ScannerPage: React.FC = () => {
 
     const reader = new FileReader();
     reader.onload = () => {
-      setSelectedImage(reader.result as string);
-      setSelectedFile(file);
+      setScannerImage(reader.result as string, file);
       stopCamera();
     };
     reader.onerror = () => {
@@ -203,16 +216,17 @@ export const ScannerPage: React.FC = () => {
   };
 
   const handleClearImage = () => {
-    setSelectedImage(null);
-    setSelectedFile(null);
+    clearScannerImage();
     setErrorMessage(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = '';
     }
   };
 
-  const handleStartAnalysis = async () => {
-    if (!selectedImage) {
+  // Validation only. The request itself lives in the global store so it keeps
+  // running (and is never restarted) when the user leaves the scanner page.
+  const handleStartAnalysis = () => {
+    if (!scannerImage) {
       setErrorMessage('Please select or capture a food photo first.');
       return;
     }
@@ -228,36 +242,7 @@ export const ScannerPage: React.FC = () => {
     }
 
     setErrorMessage(null);
-    setIsAnalyzing(true);
-
-    try {
-      const result = await foodAnalysisService.analyzeFoodImage({
-        imageBase64: selectedImage,
-        imageFile: selectedFile || undefined,
-        forceDemo: userProfile.is_demo_mode,
-      });
-
-      // A successful analysis is the ONLY thing that consumes a credit.
-      // Failed / invalid / non-food scans throw above and never reach this point.
-      const allowed = await recordScan();
-      if (!allowed) {
-        setIsAnalyzing(false);
-        setErrorMessage(
-          "You've reached your daily scan limit. Upgrade to Pro for more scans."
-        );
-        return;
-      }
-
-      setCurrentAnalysis(result);
-      setIsAnalyzing(false);
-      setCurrentRoute('results');
-    } catch (err: any) {
-      // API errors and analysis failures must not consume a credit.
-      setIsAnalyzing(false);
-      setErrorMessage(
-        err.message || 'An error occurred while contacting the AI food analysis service. Please try again.'
-      );
-    }
+    startScanAnalysis();
   };
 
   return (
@@ -324,19 +309,69 @@ export const ScannerPage: React.FC = () => {
         </div>
       )}
 
-      {/* Error alert */}
-      {errorMessage && (
+      {/* Error alert (local validation errors OR a global analysis failure) */}
+      {(errorMessage || scanError) && (
         <div className="mb-4 p-3.5 bg-rose-50 border border-rose-200 rounded-2xl flex items-start gap-2.5 text-rose-800 text-xs">
           <AlertCircle size={16} className="shrink-0 mt-0.5" />
           <div className="flex-1">
-            <p className="font-semibold">{errorMessage}</p>
+            <p className="font-semibold">{errorMessage || scanError}</p>
           </div>
           <button
-            onClick={() => setErrorMessage(null)}
+            onClick={() => {
+              setErrorMessage(null);
+              dismissScanError();
+            }}
             className="text-rose-500 hover:text-rose-700"
           >
             <X size={14} />
           </button>
+        </div>
+      )}
+
+      {/* Non-food / uncertain image notice — no nutrition is ever shown and no
+          scan credit is consumed for these results. */}
+      {scanNonFood && (
+        <div className="mb-4 p-4 bg-amber-50 border border-amber-200 rounded-2xl">
+          <div className="flex items-start gap-3">
+            <AlertCircle size={18} className="shrink-0 mt-0.5 text-amber-600" />
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-bold text-amber-900">
+                {scanNonFood.status === 'uncertain_image'
+                  ? "We couldn't clearly identify the food in this image"
+                  : 'No food detected in this image'}
+              </p>
+
+              {scanNonFood.detected_object && (
+                <p className="text-xs text-amber-800 mt-1.5">
+                  Detected Object:{' '}
+                  <span className="font-semibold">{scanNonFood.detected_object}</span>
+                </p>
+              )}
+
+              <p className="text-xs text-amber-800 mt-1.5">
+                {scanNonFood.warning || 'Please insert a valid food image.'}
+              </p>
+
+              <p className="text-xs text-amber-700 mt-2">
+                Please upload a clear photo of a real food item to get calorie and macro estimates.
+              </p>
+
+              <button
+                onClick={openFilePicker}
+                className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-neutral-950 text-white text-[11px] font-bold hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                <Upload size={13} />
+                Upload a valid food image
+              </button>
+            </div>
+            <button
+              onClick={dismissScanNonFood}
+              className="text-amber-500 hover:text-amber-700 shrink-0 cursor-pointer"
+              title="Dismiss"
+            >
+              <X size={16} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -390,10 +425,10 @@ export const ScannerPage: React.FC = () => {
         )}
 
         {/* State 2: Selected Image Preview */}
-        {!isCameraActive && selectedImage && (
+        {!isCameraActive && scannerImage && (
           <div className="relative rounded-2xl overflow-hidden bg-neutral-100 aspect-4/3 border border-neutral-200">
             <img
-              src={selectedImage}
+              src={scannerImage}
               alt="Food preview"
               referrerPolicy="no-referrer"
               className="w-full h-full object-cover"
@@ -409,7 +444,7 @@ export const ScannerPage: React.FC = () => {
         )}
 
         {/* State 3: Drag & Drop / Upload / Camera Options when no image is selected */}
-        {!isCameraActive && !selectedImage && (
+        {!isCameraActive && !scannerImage && (
           <div
             onDrop={handleDrop}
             onDragOver={handleDragOver}
@@ -468,7 +503,7 @@ export const ScannerPage: React.FC = () => {
         />
 
         {/* Action Button: Analyze Food */}
-        {selectedImage && !isCameraActive && (
+        {scannerImage && !isCameraActive && (
           <div className="mt-5 space-y-3">
             <button
               onClick={handleStartAnalysis}

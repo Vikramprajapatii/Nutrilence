@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, ArrowRight, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Eye, EyeOff, Lock, Mail, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { NUTRILENS_LOGO } from '../services/storageService';
 
 export const SignInPage: React.FC = () => {
-  const { setCurrentRoute, signIn, loginAsDemo } = useApp();
+  const { setCurrentRoute, signIn } = useApp();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -145,15 +145,6 @@ export const SignInPage: React.FC = () => {
             Or continue with
           </span>
         </div>
-
-        {/* One-click Demo Mode Login */}
-        <button
-          onClick={loginAsDemo}
-          className="w-full py-2.5 px-4 bg-emerald-50 hover:bg-emerald-100/70 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <Sparkles size={15} className="text-emerald-600" />
-          <span>Instant Demo Access (No password required)</span>
-        </button>
 
         <p className="text-center text-xs text-neutral-500 mt-6">
           Don't have an account?{' '}

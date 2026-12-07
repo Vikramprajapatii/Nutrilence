@@ -28,6 +28,8 @@ export interface FoodItemBreakdown {
   fat_g: number;
 }
 
+export type AnalysisStatus = 'food_detected' | 'no_food_detected' | 'uncertain_image';
+
 export interface FoodAnalysisResult {
   id: string;
   food_name: string;
@@ -42,6 +44,11 @@ export interface FoodAnalysisResult {
   is_demo: boolean;
   confidence_score?: number;
   health_insights?: string[];
+  // Non-food / uncertain-image metadata returned by the n8n workflow.
+  status?: AnalysisStatus;
+  success?: boolean;
+  detected_object?: string;
+  warning?: string;
 }
 
 export interface DiaryEntry {
@@ -99,6 +106,8 @@ export interface UserProfile {
   workouts_per_week?: number;
   is_auto_calculated_targets?: boolean;
   subscription_tier: 'free' | 'premium';
+  /** ISO timestamp when the Pro plan lapses; null for Free accounts. */
+  pro_expires_at?: string | null;
   is_authenticated: boolean;
   is_demo_mode: boolean;
   created_at: string;

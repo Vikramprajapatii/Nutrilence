@@ -172,11 +172,8 @@ export const foodAnalysisService = {
           }
         }
 
-        // Unwrap array if n8n returned one, to check for the 'url' property
-        let dataForUrlCheck = rawData;
-        if (Array.isArray(rawData) && rawData.length > 0) {
-          dataForUrlCheck = rawData[0];
-        }
+        // Unwrap array / body / data / output wrappers so nested payloads are inspected
+        const dataForUrlCheck = this.unwrapPayload(rawData);
 
         // If the response contains a 'url', fetch the actual data from that URL
         if (dataForUrlCheck && typeof dataForUrlCheck.url === 'string' && dataForUrlCheck.url.startsWith('http')) {
@@ -239,19 +236,93 @@ export const foodAnalysisService = {
     };
   },
 
-  normalizeAnalysisResponse(rawData: any, imageUrl: string, isDemo: boolean): FoodAnalysisResult {
-    // n8n often wraps the response in an array or under a 'body' or 'data' key
+  /**
+   * Unwraps the many shapes n8n may return: a JSON string, an array, or a
+   * payload nested under `output`, `body` or `data`. Purely structural — it
+   * does not guess field names, it only removes wrappers.
+   */
+  unwrapPayload(rawData: any): any {
     let data = rawData;
-    if (Array.isArray(rawData) && rawData.length > 0) {
-      data = rawData[0];
-    } else if (rawData && typeof rawData === 'object') {
-      if (rawData.body && typeof rawData.body === 'object') data = rawData.body;
-      else if (rawData.data && typeof rawData.data === 'object') data = rawData.data;
+
+    const tryParse = (value: any) => {
+      if (typeof value !== 'string') return value;
+      const trimmed = value.trim();
+      if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return value;
+      try {
+        return JSON.parse(trimmed);
+      } catch {
+        return value;
+      }
+    };
+
+    data = tryParse(data);
+
+    // Walk through known wrapper keys (max a few levels deep).
+    for (let depth = 0; depth < 5; depth++) {
+      if (Array.isArray(data) && data.length > 0) {
+        data = data[0];
+        continue;
+      }
+      if (data && typeof data === 'object') {
+        if (data.output !== undefined) {
+          data = tryParse(data.output);
+          continue;
+        }
+        if (data.body && typeof data.body === 'object') {
+          data = data.body;
+          continue;
+        }
+        if (data.data && typeof data.data === 'object') {
+          data = data.data;
+          continue;
+        }
+      }
+      break;
     }
 
-    // Sometimes n8n nodes might return a nested array even inside body/data
-    if (Array.isArray(data) && data.length > 0) {
-      data = data[0];
+    data = tryParse(data);
+    return data;
+  },
+
+  normalizeAnalysisResponse(rawData: any, imageUrl: string, isDemo: boolean): FoodAnalysisResult {
+    // Remember the top-level object so we can still read status flags that
+    // n8n places alongside a nested `output` payload.
+    const source = rawData && typeof rawData === 'object' && !Array.isArray(rawData) ? rawData : {};
+
+    // Unwrap arrays and `output` / `body` / `data` wrappers.
+    let data = this.unwrapPayload(rawData);
+    if (!data || typeof data !== 'object') data = {};
+
+    // Read the n8n status contract from the unwrapped payload, falling back to
+    // the top-level object. Field names come from the actual workflow output.
+    const status: string | undefined = data.status ?? source.status;
+    const success: boolean | undefined =
+      typeof data.success === 'boolean' ? data.success : source.success;
+    const detected_object: string | undefined = data.detected_object ?? source.detected_object;
+    const warning: string | undefined = data.warning ?? source.warning;
+
+    const isNoFood = status === 'no_food_detected' || success === false;
+    const isUncertain = status === 'uncertain_image';
+
+    // Non-food / uncertain: never fabricate a placeholder meal.
+    if (isNoFood || isUncertain) {
+      return {
+        id: data.id || `analysis_${Date.now()}`,
+        food_name: detected_object || data.food_name || '',
+        portion_size: '',
+        total_calories: 0,
+        protein_g: 0,
+        carbs_g: 0,
+        fat_g: 0,
+        items: [],
+        image_url: imageUrl,
+        analyzed_at: new Date().toISOString(),
+        is_demo: isDemo,
+        status: isUncertain ? 'uncertain_image' : 'no_food_detected',
+        success: false,
+        detected_object,
+        warning,
+      };
     }
 
     // Handle specific structure from user's n8n output:
@@ -305,6 +376,8 @@ export const foodAnalysisService = {
       image_url: imageUrl,
       analyzed_at: new Date().toISOString(),
       is_demo: isDemo,
+      status: 'food_detected',
+      success: true,
       confidence_score: data.confidence_score || data.confidence || 91,
       health_insights: Array.isArray(data.health_insights)
         ? data.health_insights

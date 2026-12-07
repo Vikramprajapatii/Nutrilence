@@ -49,6 +49,38 @@ export const ResultsPage: React.FC = () => {
     );
   }
 
+  // Safety net: a non-food / uncertain result must never render nutrition.
+  if (
+    currentAnalysis.status === 'no_food_detected' ||
+    currentAnalysis.status === 'uncertain_image' ||
+    currentAnalysis.success === false
+  ) {
+    return (
+      <div className="max-w-md mx-auto px-4 py-16 text-center">
+        <p className="text-sm font-bold text-neutral-900 mb-1">
+          {currentAnalysis.status === 'uncertain_image'
+            ? "We couldn't clearly identify the food in this image."
+            : 'No food detected in this image.'}
+        </p>
+        {currentAnalysis.detected_object && (
+          <p className="text-xs text-neutral-600 mb-1">
+            Detected Object:{' '}
+            <span className="font-semibold">{currentAnalysis.detected_object}</span>
+          </p>
+        )}
+        <p className="text-xs text-neutral-500 mb-4">
+          {currentAnalysis.warning || 'Please insert a valid food image.'}
+        </p>
+        <button
+          onClick={() => setCurrentRoute('scanner')}
+          className="px-4 py-2 bg-neutral-900 text-white rounded-xl text-xs font-semibold"
+        >
+          Upload a valid food image
+        </button>
+      </div>
+    );
+  }
+
   const handleAddToDiary = () => {
     if (isLogged) return; // Prevent duplicate clicks
 

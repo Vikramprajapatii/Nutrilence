@@ -14,8 +14,9 @@ const FIREWORK_BURSTS: { cx: string; cy: string; delay: string; color: string }[
 const FIREWORK_SPARKS = Array.from({ length: 12 }, (_, i) => i);
 
 export const SubscriptionPage: React.FC = () => {
-  const { userProfile, setCurrentRoute, updateUserProfile, showToast, isAuthenticated } = useApp();
+  const { userProfile, setCurrentRoute, refreshUserData, isAuthenticated } = useApp();
   const [showCheckoutModal, setShowCheckoutModal] = useState(false);
+  const [showExistingProModal, setShowExistingProModal] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [showProCelebration, setShowProCelebration] = useState(false);
@@ -32,23 +33,24 @@ export const SubscriptionPage: React.FC = () => {
 
   const isFree = userProfile.subscription_tier === 'free';
 
-  const handleSelectFree = () => {
-    if (!isFree) {
-      updateUserProfile({ subscription_tier: 'free' }, true);
-      showToast('You are now on the Free plan.');
+  // Free users go straight into the Payzapi checkout. Existing Pro users get
+  // the renewal popup first — we never open the payment scanner directly for a
+  // user who already has an active Pro subscription.
+  const handleSelectPro = () => {
+    setCheckoutError(null);
+    if (isFree) {
+      setShowCheckoutModal(true);
+    } else {
+      setShowExistingProModal(true);
     }
   };
 
-  const handleSelectPro = () => {
-    setCheckoutError(null);
-    setShowCheckoutModal(true);
-  };
-
-  // Grants Pro locally (optimistic) and runs the celebration + redirect. The
-  // authoritative upgrade is written server-side by the Payzapi webhook.
-  const finishProActivation = () => {
+  // The authoritative upgrade is written server-side by the Payzapi webhook.
+  // Pull the fresh entitlement from the server instead of writing a local
+  // optimistic tier, then run the celebration + redirect.
+  const finishProActivation = async () => {
     if (pollTimer.current) clearInterval(pollTimer.current);
-    updateUserProfile({ subscription_tier: 'premium' }, true);
+    await refreshUserData();
     setIsProcessing(false);
     setShowCheckoutModal(false);
     setShowProCelebration(true);
@@ -69,7 +71,7 @@ export const SubscriptionPage: React.FC = () => {
         return;
       }
       const res = await paymentService.checkOrder(orderId);
-      if (res.ok && res.status === 'completed') finishProActivation();
+      if (res.ok && res.status === 'completed') void finishProActivation();
     }, 4000);
   };
 
@@ -168,18 +170,6 @@ export const SubscriptionPage: React.FC = () => {
               </li>
             </ul>
           </div>
-
-          {!(isAuthenticated && !isFree) && (
-            <div className="mt-8 pt-4 border-t border-neutral-100">
-              <button
-                onClick={handleSelectFree}
-                disabled={isFree || !isAuthenticated}
-                className="w-full py-3 rounded-xl border border-neutral-300 text-xs font-bold text-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer hover:bg-neutral-50 transition-colors"
-              >
-                {isFree ? 'Active Plan' : 'Downgrade to Free'}
-              </button>
-            </div>
-          )}
         </div>
 
         {/* PRO PLAN */}
@@ -250,7 +240,7 @@ export const SubscriptionPage: React.FC = () => {
               disabled={!isAuthenticated}
               className="w-full py-3.5 rounded-xl bg-white text-neutral-950 hover:bg-neutral-100 text-xs font-bold transition-all shadow-md cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {!isFree ? 'Active Plan' : 'Upgrade to Pro'}
+              Upgrade to Pro
             </button>
           </div>
         </div>
@@ -261,6 +251,45 @@ export const SubscriptionPage: React.FC = () => {
         The Pro plan is billed monthly at ₹50 via a secure UPI checkout (FamPay). Your account is
         upgraded automatically once the payment is verified on our server.
       </div>
+
+      {/* Existing Pro — renewal popup. Shown instead of the scanner so an
+          already-active subscriber is never charged without confirmation. */}
+      {showExistingProModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-200">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-neutral-100 animate-in zoom-in-95 duration-200">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-50 flex items-center justify-center mb-4 text-emerald-600">
+              <Sparkles size={24} />
+            </div>
+
+            <h3 className="text-lg font-bold text-neutral-900 mb-2">
+              You Already Have Pro!
+            </h3>
+            <p className="text-xs text-neutral-600 leading-relaxed mb-6">
+              Your Pro subscription is already active. Would you like to extend your subscription
+              for another 30 days?
+            </p>
+
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowExistingProModal(false)}
+                className="flex-1 py-3 bg-neutral-100 text-neutral-700 rounded-xl text-xs font-bold hover:bg-neutral-200 transition-colors cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={() => {
+                  setShowExistingProModal(false);
+                  setCheckoutError(null);
+                  setShowCheckoutModal(true);
+                }}
+                className="flex-1 py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors cursor-pointer"
+              >
+                Extend Pro
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Checkout Confirmation Modal */}
       {showCheckoutModal && (

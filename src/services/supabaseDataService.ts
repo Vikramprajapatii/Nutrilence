@@ -30,6 +30,7 @@ export interface ProfileRow {
   daily_fat_goal_g: number | null;
   daily_water_goal_ml: number | null;
   subscription_tier: string | null;
+  pro_expires_at: string | null;
   onboarding_completed: boolean | null;
   created_at: string | null;
   updated_at: string | null;
@@ -88,6 +89,17 @@ export interface ScanCreditConsumption extends ScanCredits {
 const num = (v: number | null | undefined, fallback = 0): number =>
   v === null || v === undefined ? fallback : Number(v);
 
+/**
+ * Pro entitlement is time-bound: a 'premium' row only counts while its
+ * pro_expires_at is in the future. Mirrors the server-side
+ * public.is_pro_active() check so the UI can never present a lapsed plan as Pro.
+ */
+export function isProActive(proExpiresAt: string | null | undefined): boolean {
+  if (!proExpiresAt) return false;
+  const ts = Date.parse(proExpiresAt);
+  return Number.isFinite(ts) && ts > Date.now();
+}
+
 export function profileRowToProfile(row: ProfileRow, base: UserProfile): UserProfile {
   return {
     ...base,
@@ -107,21 +119,29 @@ export function profileRowToProfile(row: ProfileRow, base: UserProfile): UserPro
     daily_carbs_goal_g: num(row.daily_carbs_goal_g, base.daily_carbs_goal_g),
     daily_fat_goal_g: num(row.daily_fat_goal_g, base.daily_fat_goal_g),
     daily_water_goal_ml: num(row.daily_water_goal_ml, base.daily_water_goal_ml),
-    subscription_tier: (row.subscription_tier as UserProfile['subscription_tier']) ?? 'free',
+    subscription_tier:
+      row.subscription_tier === 'premium' && isProActive(row.pro_expires_at)
+        ? 'premium'
+        : 'free',
+    pro_expires_at: row.pro_expires_at,
     is_authenticated: true,
     is_demo_mode: false,
     created_at: row.created_at ?? base.created_at,
   };
 }
 
-/** Only the columns that map to the profiles table (excludes auth/demo flags). */
+/**
+ * Only the columns that map to the profiles table (excludes auth/demo flags).
+ * Subscription columns are deliberately omitted: the client must never write
+ * subscription_tier / pro_expires_at (enforced server-side too).
+ */
 export function profilePatchToRow(patch: Partial<UserProfile>): Record<string, unknown> {
   const row: Record<string, unknown> = {};
   const keys: (keyof UserProfile)[] = [
     'display_name', 'avatar_url', 'age', 'gender', 'height_cm', 'current_weight_kg',
     'target_weight_kg', 'activity_level', 'goal_type', 'unit_system',
     'daily_calorie_goal', 'daily_protein_goal_g', 'daily_carbs_goal_g',
-    'daily_fat_goal_g', 'daily_water_goal_ml', 'subscription_tier',
+    'daily_fat_goal_g', 'daily_water_goal_ml',
   ];
   for (const k of keys) {
     if (patch[k] !== undefined) row[k] = patch[k];

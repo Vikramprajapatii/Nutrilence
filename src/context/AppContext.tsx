@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import {
+  AnalysisStatus,
   AppRoute,
   DiaryEntry,
   FoodAnalysisResult,
@@ -14,6 +15,7 @@ import {
   storageService,
 } from '../services/storageService';
 import { authService } from '../services/authService';
+import { foodAnalysisService } from '../services/foodAnalysisService';
 import {
   ProfileRow,
   profileRowToProfile,
@@ -83,6 +85,16 @@ function hashForRoute(route: AppRoute): string {
   return hash ? `#/${hash}` : '';
 }
 
+/** Lifecycle of the AI Food Scanner analysis. Kept global so it survives navigation. */
+export type ScanPhase = 'idle' | 'analyzing' | 'completed' | 'error';
+
+/** Non-food / uncertain-image notice produced by a completed scan. */
+export interface ScanNotice {
+  status: AnalysisStatus;
+  detected_object?: string;
+  warning?: string;
+}
+
 interface AppContextType {
   currentRoute: AppRoute;
   setCurrentRoute: (route: AppRoute) => void;
@@ -114,6 +126,26 @@ interface AppContextType {
   deleteDiaryEntry: (id: string) => void;
   currentAnalysis: FoodAnalysisResult | null;
   setCurrentAnalysis: (analysis: FoodAnalysisResult | null) => void;
+  /**
+   * Draft image selected on the AI Food Scanner. Held in the shared store so it
+   * survives navigation away from and back to the scanner page. Cleared only by
+   * the user via the × (remove) button.
+   */
+  scannerImage: string | null;
+  scannerImageFile: File | null;
+  setScannerImage: (image: string | null, file?: File | null) => void;
+  clearScannerImage: () => void;
+  /**
+   * AI analysis lifecycle, kept global so a running request is not tied to the
+   * scanner component's mount/unmount and continues while the user navigates.
+   */
+  scanPhase: ScanPhase;
+  scanError: string | null;
+  scanNonFood: ScanNotice | null;
+  /** Start analysing the current scanner image. No-op if already running or no image. */
+  startScanAnalysis: () => void;
+  dismissScanError: () => void;
+  dismissScanNonFood: () => void;
   waterLogs: WaterLog[];
   addWaterLog: (amount_ml: number) => void;
   deleteWaterLog: (id: string) => void;
@@ -163,6 +195,12 @@ interface AppContextType {
   scanLimit: number | null;
   /** Consume one credit after a successful scan. Resolves false if the daily limit was hit. */
   recordScan: () => Promise<boolean>;
+  /**
+   * Force a fresh pull of the signed-in user's cloud state (profile tier, scan
+   * credits, logs). Used after a payment so the UI reflects the server-side
+   * Pro grant/expiry without a reload.
+   */
+  refreshUserData: () => Promise<void>;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -222,6 +260,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [waterLogs, setWaterLogs] = useState<WaterLog[]>(() => storageService.loadWater());
   const [weightEntries, setWeightEntries] = useState<WeightEntry[]>(() => storageService.loadWeight());
   const [currentAnalysis, setCurrentAnalysis] = useState<FoodAnalysisResult | null>(null);
+  const [scannerImage, setScannerImageState] = useState<string | null>(null);
+  const [scannerImageFile, setScannerImageFile] = useState<File | null>(null);
+  const [scanPhase, setScanPhase] = useState<ScanPhase>('idle');
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [scanNonFood, setScanNonFood] = useState<ScanNotice | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [toastType, setToastType] = useState<'success' | 'error'>('success');
   const [streakDays] = useState<number>(5);
@@ -235,6 +278,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Refs mirror remote state for use inside callbacks/timeouts.
   const remoteUserIdRef = useRef<string | null>(null);
   const isAuthenticatedRef = useRef(false);
+  // Mirrors the active route so the async scan completion can tell whether the
+  // user is still on the scanner before auto-navigating to the results page.
+  const currentRouteRef = useRef<AppRoute>(currentRoute);
+  // Guards against duplicate simultaneous analysis requests for the same image.
+  const scanInFlightRef = useRef(false);
   const profileSyncTimer = useRef<number | null>(null);
   // Accumulates only the profile keys that actually changed, so a save never
   // overwrites unrelated columns (e.g. gender) with stale state.
@@ -286,6 +334,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => window.removeEventListener('hashchange', onHashChange);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Keep the route ref in sync for use inside async scan callbacks.
+  useEffect(() => {
+    currentRouteRef.current = currentRoute;
+  }, [currentRoute]);
 
   // Once the persisted session has resolved, bounce logged-out visitors off
   // protected app routes so the URL and the rendered page stay consistent.
@@ -876,6 +929,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('Logged in (Demo Mode)');
   };
 
+  // Draft scanner image kept in the shared store so it survives navigation.
+  // Choosing a new image also resets any previous analysis state.
+  const setScannerImage = (image: string | null, file: File | null = null) => {
+    setScannerImageState(image);
+    setScannerImageFile(image ? file : null);
+    setScanPhase('idle');
+    setScanError(null);
+    setScanNonFood(null);
+  };
+
+  // The × button: clears the selected image AND its associated analysis state.
+  const clearScannerImage = () => {
+    setScannerImageState(null);
+    setScannerImageFile(null);
+    setScanPhase('idle');
+    setScanError(null);
+    setScanNonFood(null);
+  };
+
+  const dismissScanError = () => {
+    setScanError(null);
+    setScanPhase((p) => (p === 'error' ? 'idle' : p));
+  };
+
+  const dismissScanNonFood = () => {
+    setScanNonFood(null);
+    setScanPhase((p) => (p === 'completed' ? 'idle' : p));
+  };
+
   // Cache AI analysis results for signed-in users.
   const setCurrentAnalysisAndCache = (analysis: FoodAnalysisResult | null) => {
     setCurrentAnalysis(analysis);
@@ -902,6 +984,94 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       console.warn('Failed to record scan usage', e);
       return false;
     }
+  };
+
+  // Runs the AI analysis inside the app-level store so the request is NOT tied
+  // to the scanner component's mount/unmount: navigating away neither aborts
+  // nor restarts it, and a pre-existing request can never be duplicated.
+  const startScanAnalysis = () => {
+    if (scanInFlightRef.current || scanPhase === 'analyzing') return;
+    if (!scannerImage) return;
+
+    scanInFlightRef.current = true;
+    setScanPhase('analyzing');
+    setScanError(null);
+    setScanNonFood(null);
+
+    void (async () => {
+      try {
+        const result = await foodAnalysisService.analyzeFoodImage({
+          imageBase64: scannerImage,
+          imageFile: scannerImageFile || undefined,
+          forceDemo: userProfile.is_demo_mode,
+        });
+
+        // Non-food / uncertain images must never reach the results page, never
+        // consume a credit, and never be written to the food diary.
+        if (
+          result.status === 'no_food_detected' ||
+          result.status === 'uncertain_image' ||
+          result.success === false
+        ) {
+          setScanNonFood({
+            status: result.status ?? 'no_food_detected',
+            detected_object: result.detected_object,
+            warning: result.warning,
+          });
+          setScanPhase('completed');
+          return;
+        }
+
+        const allowed = await recordScan();
+        if (!allowed) {
+          setScanError("You've reached your daily scan limit. Upgrade to Pro for more scans.");
+          setScanPhase('error');
+          return;
+        }
+
+        setCurrentAnalysisAndCache(result);
+
+        if (currentRouteRef.current === 'scanner') {
+          // The user is watching: reveal the results page right away.
+          setScanPhase('idle');
+          setCurrentRouteState('results');
+        } else {
+          // The user navigated away: keep the result; the scanner consumes it
+          // and shows the results page when they come back.
+          setScanPhase('completed');
+        }
+      } catch (err) {
+        setScanError(
+          (err as Error)?.message ||
+            'An error occurred while contacting the AI food analysis service. Please try again.'
+        );
+        setScanPhase('error');
+      } finally {
+        scanInFlightRef.current = false;
+      }
+    })();
+  };
+
+  // When a scan finished while the user was elsewhere, deliver its result the
+  // moment they return to the scanner (no need to press Analyze again).
+  useEffect(() => {
+    if (
+      currentRoute === 'scanner' &&
+      scanPhase === 'completed' &&
+      !scanNonFood &&
+      currentAnalysis
+    ) {
+      setScanPhase('idle');
+      setCurrentRouteState('results');
+    }
+  }, [currentRoute, scanPhase, scanNonFood, currentAnalysis]);
+
+  // Force a fresh pull from Supabase (profile tier, scan credits, logs). Used
+  // after a payment so the UI reflects the server-side Pro grant immediately.
+  const refreshUserData = async (): Promise<void> => {
+    const uid = remoteUserIdRef.current;
+    if (!uid) return;
+    await hydrateFromCloud(uid);
   };
 
   // Compute selected date statistics
@@ -958,6 +1128,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteDiaryEntry,
         currentAnalysis,
         setCurrentAnalysis: setCurrentAnalysisAndCache,
+        scannerImage,
+        scannerImageFile,
+        setScannerImage,
+        clearScannerImage,
+        scanPhase,
+        scanError,
+        scanNonFood,
+        startScanAnalysis,
+        dismissScanError,
+        dismissScanNonFood,
         waterLogs,
         addWaterLog,
         deleteWaterLog,
@@ -978,6 +1158,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         scansUsed,
         scanLimit,
         recordScan,
+        refreshUserData,
       }}
     >
       {children}

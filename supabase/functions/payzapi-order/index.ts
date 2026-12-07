@@ -132,7 +132,7 @@ Deno.serve(async (req) => {
     customer_name: (user.user_metadata?.display_name as string) ?? 'NutriLens User',
     customer_email: user.email ?? undefined,
     description: 'NutriLens Pro — 1 month',
-    redirect_url: appUrl ? `${appUrl}/#/subscription` : undefined,
+    redirect_url: appUrl ? `${appUrl}/#/pricing` : undefined,
     expiry_minutes: 30,
   };
 
