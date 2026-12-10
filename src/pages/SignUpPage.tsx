@@ -1,23 +1,52 @@
-import React, { useState } from 'react';
-import { Eye, EyeOff, Lock, Mail, User, ArrowRight, Sparkles } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  Mail,
+  User,
+  ArrowRight,
+  ArrowLeft,
+  ShieldCheck,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { NUTRILENS_LOGO } from '../services/storageService';
 
 export const SignUpPage: React.FC = () => {
-  const { setCurrentRoute, signUp, loginAsDemo } = useApp();
+  const {
+    setCurrentRoute,
+    sendSignupOtp,
+    verifySignupOtp,
+    resendSignupOtp,
+    completeSignupPassword,
+    loginAsDemo,
+  } = useApp();
 
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [otp, setOtp] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [infoMessage, setInfoMessage] = useState<string | null>(null);
+  const [cooldown, setCooldown] = useState(0);
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = setInterval(() => setCooldown((c) => (c <= 1 ? 0 : c - 1)), 1000);
+    return () => clearInterval(t);
+  }, [cooldown]);
+
+  // Step 1: create the account and email the 6-digit OTP.
+  const handleSendOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
-    setSuccessMessage(null);
+    setInfoMessage(null);
 
     if (!name.trim()) {
       setErrorMessage('Please enter your name.');
@@ -29,23 +58,92 @@ export const SignUpPage: React.FC = () => {
       return;
     }
 
+    setIsLoading(true);
+    try {
+      await sendSignupOtp(name.trim(), email.trim());
+      setStep(2);
+      setCooldown(30);
+      setInfoMessage(`We sent a 6-digit code to ${email.trim()}.`);
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to send the code. Please try again.'
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Step 2: verify the OTP and establish the session.
+  const handleVerifyOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setInfoMessage(null);
+
+    if (otp.trim().length !== 6) {
+      setErrorMessage('Please enter the 6-digit code.');
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      await verifySignupOtp(email.trim(), otp.trim());
+      setStep(3);
+      setInfoMessage('Email verified. Create your password to finish.');
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Verification failed. Please try again.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleResend = async () => {
+    if (cooldown > 0 || isLoading) return;
+    setErrorMessage(null);
+    setInfoMessage(null);
+    setIsLoading(true);
+    try {
+      await resendSignupOtp(email.trim());
+      setCooldown(30);
+      setInfoMessage(`A new code was sent to ${email.trim()}.`);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Unable to resend the code.');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Step 3: set the real password and land on the dashboard.
+  const handleCreateAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setInfoMessage(null);
+
     if (password.length < 6) {
       setErrorMessage('Password must be at least 6 characters.');
       return;
     }
 
-    setIsLoading(true);
+    if (password.length > 72) {
+      setErrorMessage('Password must be 72 characters or fewer.');
+      return;
+    }
 
+    if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      setErrorMessage('Password must include at least one letter and one number.');
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      setErrorMessage('Passwords do not match.');
+      return;
+    }
+
+    setIsLoading(true);
     try {
-      const { needsEmailConfirmation } = await signUp(name.trim(), email.trim(), password);
-      if (needsEmailConfirmation) {
-        setSuccessMessage(
-          `We've sent a confirmation link to ${email.trim()}. Please verify your email to finish creating your account.`
-        );
-      }
+      await completeSignupPassword(password);
     } catch (err) {
       setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to create your account. Please try again.'
+        err instanceof Error ? err.message : 'Unable to set your password. Please try again.'
       );
     } finally {
       setIsLoading(false);
@@ -76,8 +174,20 @@ export const SignUpPage: React.FC = () => {
             Create your account
           </h1>
           <p className="text-xs text-neutral-500 mt-1">
-            Start tracking meals, calories, and macros in seconds.
+            {step === 1 && 'Start tracking meals, calories, and macros in seconds.'}
+            {step === 2 && 'Enter the 6-digit code we emailed you.'}
+            {step === 3 && 'Choose a secure password to finish.'}
           </p>
+          {step > 1 && (
+            <div className="flex items-center justify-center gap-2 mt-4">
+              {[1, 2, 3].map((s) => (
+                <span
+                  key={s}
+                  className={`h-1.5 rounded-full transition-all ${step >= s ? 'w-8 bg-emerald-500' : 'w-4 bg-neutral-200'}`}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         {errorMessage && (
@@ -86,80 +196,177 @@ export const SignUpPage: React.FC = () => {
           </div>
         )}
 
-        {successMessage && (
+        {infoMessage && (
           <div className="mb-4 p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xl font-medium">
-            {successMessage}
+            {infoMessage}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4 text-xs">
-          <div>
-            <label className="block text-neutral-700 font-semibold mb-1">Your Name</label>
-            <div className="relative">
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Alex Rivera"
-                required
-                className="w-full pl-9 pr-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
-              />
-              <User size={16} className="absolute left-3 top-3 text-neutral-400" />
+        {step === 1 && (
+          <form onSubmit={handleSendOtp} className="space-y-4 text-xs">
+            <div>
+              <label className="block text-neutral-700 font-semibold mb-1">Your Name</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Alex Rivera"
+                  required
+                  className="w-full pl-9 pr-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
+                />
+                <User size={16} className="absolute left-3 top-3 text-neutral-400" />
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label className="block text-neutral-700 font-semibold mb-1">Email address</label>
-            <div className="relative">
-              <input
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                required
-                className="w-full pl-9 pr-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
-              />
-              <Mail size={16} className="absolute left-3 top-3 text-neutral-400" />
+            <div>
+              <label className="block text-neutral-700 font-semibold mb-1">Email address</label>
+              <div className="relative">
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  required
+                  className="w-full pl-9 pr-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
+                />
+                <Mail size={16} className="absolute left-3 top-3 text-neutral-400" />
+              </div>
             </div>
-          </div>
 
-          <div>
-            <label className="block text-neutral-700 font-semibold mb-1">Password</label>
-            <div className="relative">
-              <input
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 6 characters"
-                required
-                className="w-full pl-9 pr-10 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
-              />
-              <Lock size={16} className="absolute left-3 top-3 text-neutral-400" />
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+            >
+              {isLoading ? (
+                <span>Sending code...</span>
+              ) : (
+                <>
+                  <span>Send OTP</span>
+                  <ArrowRight size={15} />
+                </>
+              )}
+            </button>
+          </form>
+        )}
+
+        {step === 2 && (
+          <form onSubmit={handleVerifyOtp} className="space-y-4 text-xs">
+            <div>
+              <label className="block text-neutral-700 font-semibold mb-1">Verification code</label>
+              <div className="relative">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  maxLength={6}
+                  value={otp}
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                  placeholder="123456"
+                  required
+                  className="w-full pl-9 pr-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium tracking-[0.4em] text-center"
+                />
+                <ShieldCheck size={16} className="absolute left-3 top-3 text-neutral-400" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+            >
+              {isLoading ? (
+                <span>Verifying...</span>
+              ) : (
+                <>
+                  <span>Verify code</span>
+                  <ArrowRight size={15} />
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center justify-between text-[11px] pt-1">
               <button
                 type="button"
-                onClick={() => setShowPassword(!showPassword)}
-                className="absolute right-3 top-2.5 text-neutral-400 hover:text-neutral-700"
+                onClick={() => {
+                  setStep(1);
+                  setOtp('');
+                  setInfoMessage(null);
+                  setErrorMessage(null);
+                }}
+                className="text-neutral-500 hover:text-neutral-900 font-medium flex items-center gap-1 cursor-pointer"
               >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                <ArrowLeft size={13} /> Change email
+              </button>
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={cooldown > 0 || isLoading}
+                className="text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 disabled:opacity-50 cursor-pointer"
+              >
+                <RefreshCw size={13} />
+                {cooldown > 0 ? `Resend in ${cooldown}s` : 'Resend code'}
               </button>
             </div>
-          </div>
+          </form>
+        )}
 
-          <button
-            type="submit"
-            disabled={isLoading}
-            className="w-full py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
-          >
-            {isLoading ? (
-              <span>Creating Account...</span>
-            ) : (
-              <>
-                <span>Get Started</span>
-                <ArrowRight size={15} />
-              </>
-            )}
-          </button>
-        </form>
+        {step === 3 && (
+          <form onSubmit={handleCreateAccount} className="space-y-4 text-xs">
+            <div>
+              <label className="block text-neutral-700 font-semibold mb-1">Password</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 6 characters"
+                  required
+                  className="w-full pl-9 pr-10 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
+                />
+                <Lock size={16} className="absolute left-3 top-3 text-neutral-400" />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-2.5 text-neutral-400 hover:text-neutral-700 cursor-pointer"
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-neutral-700 font-semibold mb-1">Confirm Password</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Re-enter your password"
+                  required
+                  className="w-full pl-9 pr-3.5 py-2.5 bg-neutral-50 rounded-xl border border-neutral-200 focus:outline-hidden focus:border-neutral-900 font-medium"
+                />
+                <Lock size={16} className="absolute left-3 top-3 text-neutral-400" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={isLoading}
+              className="w-full py-3 bg-neutral-950 text-white rounded-xl text-xs font-bold hover:bg-neutral-800 transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-xs disabled:opacity-50"
+            >
+              {isLoading ? (
+                <span>Creating account...</span>
+              ) : (
+                <>
+                  <span>Create account</span>
+                  <ArrowRight size={15} />
+                </>
+              )}
+            </button>
+          </form>
+        )}
 
         <div className="relative my-6 text-center">
           <div className="absolute inset-0 flex items-center">

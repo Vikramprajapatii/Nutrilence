@@ -85,6 +85,51 @@ function hashForRoute(route: AppRoute): string {
   return hash ? `#/${hash}` : '';
 }
 
+/** Map the error code Supabase puts on an expired/invalid recovery link. */
+function mapRecoveryUrlError(code: string | null, description: string | null): string {
+  const c = (code || '').toLowerCase();
+  const d = (description || '').toLowerCase();
+  if (c.includes('expired') || d.includes('expired')) {
+    return 'This password reset link has expired. Please request a new one.';
+  }
+  return 'This password reset link is invalid or has already been used. Please request a new one.';
+}
+
+/**
+ * Detect a Supabase password-recovery redirect in the current URL. The implicit
+ * flow appends the recovery credentials (or an error) to the URL hash, which
+ * this app's hash router does not otherwise use for authentication. Read once,
+ * synchronously, before any effect can clean the URL, so a valid recovery link
+ * is never missed.
+ */
+function parseRecoveryFromUrl(): { active: boolean; error: string | null } {
+  if (typeof window === 'undefined') return { active: false, error: null };
+  const rawHash = window.location.hash.replace(/^#/, '');
+  const rawSearch = window.location.search.replace(/^\?/, '');
+  if (!rawHash && !rawSearch) return { active: false, error: null };
+
+  const hashParams = new URLSearchParams(rawHash);
+  const looksAuthy =
+    hashParams.has('access_token') ||
+    hashParams.has('type') ||
+    hashParams.has('error') ||
+    hashParams.has('error_code') ||
+    hashParams.has('error_description');
+  const params = looksAuthy ? hashParams : new URLSearchParams(rawSearch);
+
+  const errorCode = params.get('error_code');
+  const errorDescription = params.get('error_description');
+  const hasError = !!(params.get('error') || errorCode || errorDescription);
+
+  if (hasError) {
+    return { active: true, error: mapRecoveryUrlError(errorCode, errorDescription) };
+  }
+  if (params.get('type') === 'recovery') {
+    return { active: true, error: null };
+  }
+  return { active: false, error: null };
+}
+
 /** Lifecycle of the AI Food Scanner analysis. Kept global so it survives navigation. */
 export type ScanPhase = 'idle' | 'analyzing' | 'completed' | 'error';
 
@@ -190,6 +235,21 @@ interface AppContextType {
     email: string,
     password: string
   ) => Promise<{ needsEmailConfirmation: boolean }>;
+  sendSignupOtp: (name: string, email: string) => Promise<void>;
+  verifySignupOtp: (email: string, token: string) => Promise<void>;
+  resendSignupOtp: (email: string) => Promise<void>;
+  completeSignupPassword: (password: string) => Promise<void>;
+  // Password recovery (Forgot / Reset Password)
+  /** True while the app is handling a Supabase password-recovery link. */
+  isPasswordRecovery: boolean;
+  /** User-facing message when a recovery link is invalid or expired. */
+  passwordRecoveryError: string | null;
+  /** Send a password-reset email via Supabase. Never reveals whether the email exists. */
+  requestPasswordReset: (email: string) => Promise<void>;
+  /** Set a new password for the current (recovery) session. */
+  updatePassword: (password: string) => Promise<void>;
+  /** Leave the recovery flow. Optionally signs out the recovery session. */
+  exitPasswordRecovery: (opts?: { signOut?: boolean }) => void;
   // Scan credits (Supabase-backed daily quota for signed-in users)
   scansUsed: number;
   scanLimit: number | null;
@@ -274,6 +334,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [scanLimit, setScanLimit] = useState<number | null>(null);
   // True when the signed-in user's Supabase profile has no core details yet.
   const [needsProfileSetup, setNeedsProfileSetup] = useState<boolean>(false);
+  // Password recovery: set while the app is handling a Supabase recovery link.
+  // Seeded synchronously from the URL so a valid link is detected before any
+  // effect can clean the address bar.
+  const [recoveryState, setRecoveryState] = useState<{ active: boolean; error: string | null }>(
+    () => parseRecoveryFromUrl()
+  );
 
   // Refs mirror remote state for use inside callbacks/timeouts.
   const remoteUserIdRef = useRef<string | null>(null);
@@ -595,6 +661,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Supabase fires PASSWORD_RECOVERY once a valid recovery link has loaded its
+  // session. This is a backup for the URL-based detection above so the reset
+  // screen still opens if the initial hash read ever misses.
+  useEffect(() => {
+    const unsubscribe = authService.onPasswordRecovery(() => {
+      setRecoveryState({ active: true, error: null });
+    });
+    return unsubscribe;
+  }, []);
+
   // Refresh from Supabase whenever the signed-in user navigates, so a page never
   // renders data that went stale while the user was elsewhere (e.g. a value
   // edited directly in the Supabase Dashboard).
@@ -913,6 +989,70 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { needsEmailConfirmation: result.needsEmailConfirmation };
   };
 
+  const sendSignupOtp = async (name: string, email: string) => {
+    await authService.sendSignupOtp({ name, email });
+  };
+
+  const verifySignupOtp = async (email: string, token: string) => {
+    const session = await authService.verifySignupOtp(email, token);
+    // Establish the authenticated identity now so step 3 can set the password
+    // on a valid session; navigation happens only after the password is set.
+    if (session?.user) {
+      adoptUser(session.user);
+      await loadRemoteData(session.user.id);
+    }
+  };
+
+  const resendSignupOtp = async (email: string) => {
+    await authService.resendSignupOtp(email);
+  };
+
+  const completeSignupPassword = async (password: string) => {
+    await authService.setPassword(password);
+    setCurrentRouteState('dashboard');
+    showToast('Account created');
+  };
+
+  // ── Password recovery (Forgot / Reset Password) ─────────────────────────
+
+  // Send the Supabase recovery email. The redirect target is the app root so
+  // Supabase can append its own recovery hash; the hash router never sees it as
+  // a route. Resolves even for unknown emails (Supabase anti-enumeration).
+  const requestPasswordReset = async (email: string) => {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    await authService.resetPasswordForEmail(email.trim(), redirectTo);
+  };
+
+  // Set the new password on the active recovery session. `authService` refuses
+  // to run without a valid session, so this cannot be reached unauthenticated.
+  const updatePassword = async (password: string) => {
+    await authService.updatePassword(password);
+  };
+
+  // Leave the recovery flow and optionally clear the recovery session so the
+  // user signs in cleanly with their new password.
+  const exitPasswordRecovery = (opts?: { signOut?: boolean }) => {
+    setRecoveryState({ active: false, error: null });
+    try {
+      if (window.location.hash) {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search
+        );
+      }
+    } catch {
+      /* ignore */
+    }
+    if (opts?.signOut) {
+      authService.signOut().catch(() => {
+        /* Ignore network errors on sign-out. */
+      });
+      detachUser();
+    }
+    setCurrentRouteState('signin');
+  };
+
   const logout = () => {
     authService.signOut().catch(() => {
       /* Ignore network errors on sign-out. */
@@ -1155,6 +1295,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAuthenticated,
         signIn,
         signUp,
+        sendSignupOtp,
+        verifySignupOtp,
+        resendSignupOtp,
+        completeSignupPassword,
+        isPasswordRecovery: recoveryState.active,
+        passwordRecoveryError: recoveryState.error,
+        requestPasswordReset,
+        updatePassword,
+        exitPasswordRecovery,
         scansUsed,
         scanLimit,
         recordScan,

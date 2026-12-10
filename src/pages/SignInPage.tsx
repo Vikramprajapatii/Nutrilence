@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, Lock, Mail, ArrowRight, CheckCircle2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { NUTRILENS_LOGO } from '../services/storageService';
+import { ForgotPasswordPanel } from '../components/auth/ForgotPasswordPanel';
 
 export const SignInPage: React.FC = () => {
   const { setCurrentRoute, signIn } = useApp();
 
+  const [view, setView] = useState<'signin' | 'forgot'>('signin');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -58,6 +60,10 @@ export const SignInPage: React.FC = () => {
       </button>
 
       <div className="w-full max-w-md bg-white rounded-3xl p-6 sm:p-8 border border-neutral-100 shadow-sm">
+        {view === 'forgot' ? (
+          <ForgotPasswordPanel onBack={() => setView('signin')} />
+        ) : (
+          <>
         <div className="text-center mb-6">
           <h1 className="text-2xl font-black tracking-tight text-neutral-900">
             Welcome back
@@ -94,7 +100,10 @@ export const SignInPage: React.FC = () => {
               <label className="text-neutral-700 font-semibold">Password</label>
               <button
                 type="button"
-                onClick={() => alert('Password reset link sent to registered email.')}
+                onClick={() => {
+                  setErrorMessage(null);
+                  setView('forgot');
+                }}
                 className="text-[11px] text-neutral-500 hover:text-neutral-900 font-medium"
               >
                 Forgot password?
@@ -155,6 +164,8 @@ export const SignInPage: React.FC = () => {
             Sign up now
           </button>
         </p>
+          </>
+        )}
       </div>
     </div>
   );

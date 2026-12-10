@@ -3,6 +3,7 @@ import { AppProvider, PROTECTED_ROUTES, PUBLIC_SITE_ROUTES, useApp } from './con
 import { LandingPage } from './pages/LandingPage';
 import { SignInPage } from './pages/SignInPage';
 import { SignUpPage } from './pages/SignUpPage';
+import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ScannerPage } from './pages/ScannerPage';
 import { ResultsPage } from './pages/ResultsPage';
@@ -23,7 +24,7 @@ import { PublicLayout } from './components/common/PublicLayout';
 import { Toast } from './components/common/Toast';
 
 const AppContent: React.FC = () => {
-  const { currentRoute, authLoading, isAuthenticated } = useApp();
+  const { currentRoute, authLoading, isAuthenticated, isPasswordRecovery } = useApp();
 
   // Scroll to top whenever the route changes so users always see the
   // hero / above-the-fold section instead of landing at the footer position.
@@ -39,6 +40,13 @@ const AppContent: React.FC = () => {
         <div className="w-8 h-8 rounded-full border-2 border-neutral-200 border-t-emerald-600 animate-spin" />
       </div>
     );
+  }
+
+  // Password recovery (Forgot / Reset Password): a recovery link must always
+  // open the dedicated reset screen, whatever the current route is. This is
+  // checked before the route guard so the reset UI is never blocked.
+  if (isPasswordRecovery) {
+    return <ResetPasswordPage />;
   }
 
   // Safety net for the route guard: never render a protected app page for a
