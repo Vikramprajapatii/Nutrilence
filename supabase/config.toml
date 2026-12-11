@@ -5,3 +5,11 @@ verify_jwt = true
 
 [functions.payzapi-webhook]
 verify_jwt = false
+
+[functions.account-deletion-request]
+verify_jwt = true
+
+# Contact Us form → email. The Contact page is reachable while logged out, so
+# this function is public and validates its own input instead of requiring a JWT.
+[functions.contact-message]
+verify_jwt = false

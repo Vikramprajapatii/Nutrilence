@@ -9,7 +9,6 @@ import {
   ArrowLeft,
   ShieldCheck,
   RefreshCw,
-  Sparkles,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { NUTRILENS_LOGO } from '../services/storageService';
@@ -21,7 +20,6 @@ export const SignUpPage: React.FC = () => {
     verifySignupOtp,
     resendSignupOtp,
     completeSignupPassword,
-    loginAsDemo,
   } = useApp();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
@@ -367,23 +365,6 @@ export const SignUpPage: React.FC = () => {
             </button>
           </form>
         )}
-
-        <div className="relative my-6 text-center">
-          <div className="absolute inset-0 flex items-center">
-            <div className="w-full border-t border-neutral-100" />
-          </div>
-          <span className="relative bg-white px-3 text-[11px] text-neutral-400 uppercase font-semibold">
-            Or explore
-          </span>
-        </div>
-
-        <button
-          onClick={loginAsDemo}
-          className="w-full py-2.5 px-4 bg-emerald-50 hover:bg-emerald-100/70 border border-emerald-200 text-emerald-900 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer"
-        >
-          <Sparkles size={15} className="text-emerald-600" />
-          <span>Quick Demo Access (Explore without signup)</span>
-        </button>
 
         <p className="text-center text-xs text-neutral-500 mt-6">
           Already have an account?{' '}

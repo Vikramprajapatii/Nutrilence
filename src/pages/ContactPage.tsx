@@ -1,10 +1,31 @@
 import React, { useState } from 'react';
 import { ArrowLeft, Mail, Send, CheckCircle2, Clock, MessageSquare } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { supabase } from '../services/supabaseClient';
 import { requestProfileLinksScroll } from '../utils/profileNav';
 
 const BUSINESS_NAME = 'NutriLens AI';
-const SUPPORT_EMAIL = 'support@nutrilensai.com';
+const SUPPORT_EMAIL = 'nutrilens.supportt@gmail.com';
+
+/**
+ * Turns a failed `functions.invoke` into a message we can show the user.
+ * Prefers the backend's own JSON `error` string; otherwise falls back to a
+ * friendly generic message (supabase-js internal messages are not useful here).
+ */
+async function readFunctionError(error: unknown): Promise<string> {
+  const context = (error as { context?: Response } | null)?.context;
+  if (context && typeof context.json === 'function') {
+    try {
+      const payload = await context.clone().json();
+      if (payload && typeof payload.error === 'string' && payload.error) {
+        return payload.error;
+      }
+    } catch {
+      // No JSON body — fall through to the generic message.
+    }
+  }
+  return 'Could not send your message. Please try again.';
+}
 
 export const ContactPage: React.FC = () => {
   const { setCurrentRoute, showToast } = useApp();
@@ -13,12 +34,47 @@ export const ContactPage: React.FC = () => {
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [submitted, setSubmitted] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [submitError, setSubmitError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (sending) return;
     if (!name.trim() || !email.trim() || !message.trim()) return;
-    setSubmitted(true);
-    showToast('Your message has been sent to our team!');
+
+    setSending(true);
+    setSubmitError('');
+
+    try {
+      // Delivery happens server-side. Success is only acknowledged once the
+      // backend confirms the email actually went out.
+      const { data, error } = await supabase.functions.invoke('contact-message', {
+        method: 'POST',
+        body: {
+          name: name.trim(),
+          email: email.trim(),
+          subject: subject.trim(),
+          message: message.trim(),
+        },
+      });
+
+      if (error) {
+        // Non-2xx: read the backend's own JSON `error` off the raw Response
+        // so we show the real reason instead of a generic message.
+        throw new Error(await readFunctionError(error));
+      }
+      if (!data?.ok) {
+        throw new Error(data?.error || 'Could not send your message.');
+      }
+
+      setSubmitted(true);
+      showToast('Your message has been sent to our team!');
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Could not send your message.');
+      showToast('Failed to send your message. Please try again.', 'error');
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -99,6 +155,7 @@ export const ContactPage: React.FC = () => {
               <button
                 onClick={() => {
                   setSubmitted(false);
+                  setSubmitError('');
                   setName('');
                   setEmail('');
                   setSubject('');
@@ -167,12 +224,22 @@ export const ContactPage: React.FC = () => {
                 />
               </div>
 
+              {submitError && (
+                <p
+                  role="alert"
+                  className="text-xs text-red-600 bg-red-50 border border-red-100 rounded-xl px-3.5 py-2.5"
+                >
+                  {submitError}
+                </p>
+              )}
+
               <button
                 type="submit"
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800 active:scale-[0.99] transition-all shadow-sm cursor-pointer"
+                disabled={sending}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-neutral-950 text-white text-xs font-bold hover:bg-neutral-800 active:scale-[0.99] transition-all shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <Send size={15} />
-                Send Message
+                {sending ? 'Sending…' : 'Send Message'}
               </button>
             </form>
           )}

@@ -1,9 +1,12 @@
 import { DiaryEntry, UserProfile, WaterLog, WeightEntry } from '../types';
+import sampleChickenSalad from '../assets/images/sample_chicken_salad_1793349370126.jpg';
+import sampleSalmonQuinoa from '../assets/images/sample_salmon_quinoa_1793349371929.jpg';
+import sampleAvocadoToast from '../assets/images/sample_avocado_toast_1793349372022.jpg';
 
 export const DEFAULT_AVATAR = '/assets/images/default-avatar.svg';
-export const SAMPLE_CHICKEN_SALAD = '/src/assets/images/sample_chicken_salad_1793349370126.jpg';
-export const SAMPLE_SALMON_QUINOA = '/src/assets/images/sample_salmon_quinoa_1793349371929.jpg';
-export const SAMPLE_AVOCADO_TOAST = '/src/assets/images/sample_avocado_toast_1793349372022.jpg';
+export const SAMPLE_CHICKEN_SALAD = sampleChickenSalad;
+export const SAMPLE_SALMON_QUINOA = sampleSalmonQuinoa;
+export const SAMPLE_AVOCADO_TOAST = sampleAvocadoToast;
 export const NUTRILENS_LOGO = '/assets/aistudio/NutriLens_Food_Scanning_Logo_1367c0a8.png';
 
 const PROFILE_KEY = 'nutrilens_user_profile';

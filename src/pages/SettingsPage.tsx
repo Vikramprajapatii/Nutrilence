@@ -23,12 +23,14 @@ import {
   Mail,
   FileText,
   RefreshCcw,
+  Trash2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { foodAnalysisService } from '../services/foodAnalysisService';
 import { ActivityLevel, NutritionGoalType, UnitSystem } from '../types';
 import { calculatePersonalizedNutrition } from '../utils/nutritionCalculator';
 import { SignOutConfirmModal } from '../components/common/SignOutConfirmModal';
+import { DeleteAccountModal } from '../components/common/DeleteAccountModal';
 import {
   PROFILE_LINKS_SECTION_ID,
   isProfileLinksScrollPending,
@@ -158,6 +160,7 @@ export const SettingsPage: React.FC = () => {
   // Profile Avatar Modal
   const [showAvatarModal, setShowAvatarModal] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
+  const [showDeleteAccountModal, setShowDeleteAccountModal] = useState(false);
 
   // When arriving via an information page's "Back to Profile" button, scroll
   // down to the navigation-links section instead of landing at the top.
@@ -946,6 +949,14 @@ export const SettingsPage: React.FC = () => {
           <LogOut size={16} />
           <span>Sign Out of Account</span>
         </button>
+
+        <button
+          onClick={() => setShowDeleteAccountModal(true)}
+          className="w-full py-3 px-2 flex items-center gap-2.5 text-xs font-semibold text-rose-600 hover:text-rose-700 transition-colors"
+        >
+          <Trash2 size={16} />
+          <span>Delete Account</span>
+        </button>
       </div>
 
       {/* POP-UP MODAL: Generate Calories & Macros Questionnaire (Placed outside forms) */}
@@ -1267,6 +1278,12 @@ export const SettingsPage: React.FC = () => {
           setShowSignOutConfirm(false);
           logout();
         }}
+      />
+
+      {/* Manual Account Deletion Request Modal (never deletes or signs out) */}
+      <DeleteAccountModal
+        open={showDeleteAccountModal}
+        onClose={() => setShowDeleteAccountModal(false)}
       />
     </div>
   );

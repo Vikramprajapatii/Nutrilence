@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { requestProfileLinksScroll } from '../utils/profileNav';
 
 const BUSINESS_NAME = 'NutriLens AI';
-const SUPPORT_EMAIL = 'support@nutrilensai.com';
+const SUPPORT_EMAIL = 'nutrilens.supportt@gmail.com';
 const WEBSITE_URL = 'https://nutrilensai.com';
 
 export const TermsPage: React.FC = () => {

@@ -4,7 +4,7 @@ import { useApp } from '../context/AppContext';
 import { requestProfileLinksScroll } from '../utils/profileNav';
 
 const BUSINESS_NAME = 'NutriLens AI';
-const SUPPORT_EMAIL = 'support@nutrilensai.com';
+const SUPPORT_EMAIL = 'nutrilens.supportt@gmail.com';
 
 export const RefundPage: React.FC = () => {
   const { setCurrentRoute } = useApp();
