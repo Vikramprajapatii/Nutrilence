@@ -24,6 +24,7 @@ import {
   FileText,
   RefreshCcw,
   Trash2,
+  LayoutDashboard,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { foodAnalysisService } from '../services/foodAnalysisService';
@@ -38,7 +39,7 @@ import {
 } from '../utils/profileNav';
 
 export const SettingsPage: React.FC = () => {
-  const { userProfile, updateUserProfile, setCurrentRoute, logout, selectedDateStats, uploadAvatar, showToast } =
+  const { userProfile, updateUserProfile, setCurrentRoute, logout, selectedDateStats, uploadAvatar, showToast, isAdmin } =
     useApp();
 
   const [name, setName] = useState(userProfile.display_name);
@@ -476,6 +477,12 @@ export const SettingsPage: React.FC = () => {
                     Demo Mode Active
                   </span>
                 )}
+                {isAdmin && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-white bg-neutral-900 px-2.5 py-0.5 rounded-full uppercase tracking-wider">
+                    <ShieldCheck size={11} />
+                    Admin
+                  </span>
+                )}
               </div>
             </div>
           </div>
@@ -876,6 +883,19 @@ export const SettingsPage: React.FC = () => {
         id={PROFILE_LINKS_SECTION_ID}
         className="bg-white rounded-3xl p-4 border border-neutral-100 shadow-xs mt-6 divide-y divide-neutral-100"
       >
+        {isAdmin && (
+          <button
+            onClick={() => setCurrentRoute('admin')}
+            className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-emerald-700 hover:text-emerald-800 transition-colors"
+          >
+            <div className="flex items-center gap-2.5">
+              <LayoutDashboard size={16} className="text-emerald-600" />
+              <span>Admin Dashboard</span>
+            </div>
+            <span className="text-emerald-500">Open</span>
+          </button>
+        )}
+
         <button
           onClick={() => setCurrentRoute('subscription')}
           className="w-full py-3 px-2 flex items-center justify-between text-xs font-semibold text-neutral-800 hover:text-neutral-950 transition-colors"

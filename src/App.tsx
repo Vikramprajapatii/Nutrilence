@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, lazy, Suspense } from 'react';
 import { AppProvider, PROTECTED_ROUTES, PUBLIC_SITE_ROUTES, useApp } from './context/AppContext';
 import { LandingPage } from './pages/LandingPage';
 import { SignInPage } from './pages/SignInPage';
@@ -22,6 +22,17 @@ import { Sidebar } from './components/common/Sidebar';
 import { BottomNav } from './components/common/BottomNav';
 import { PublicLayout } from './components/common/PublicLayout';
 import { Toast } from './components/common/Toast';
+
+// Super Admin Dashboard is lazy-loaded so normal users never download the
+// admin-only bundle. It renders in its own full-screen shell (not the app
+// sidebar) and is only reachable through a protected, server-verified route.
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+
+const RouteFallback: React.FC = () => (
+  <div className="min-h-screen bg-[#F8F9FA] flex items-center justify-center">
+    <div className="w-8 h-8 rounded-full border-2 border-neutral-200 border-t-emerald-600 animate-spin" />
+  </div>
+);
 
 const AppContent: React.FC = () => {
   const { currentRoute, authLoading, isAuthenticated, isPasswordRecovery } = useApp();
@@ -54,6 +65,19 @@ const AppContent: React.FC = () => {
   // routes are unaffected and keep opening their own pages.
   if (!isAuthenticated && PROTECTED_ROUTES.includes(currentRoute)) {
     return <SignInPage />;
+  }
+
+  // Super Admin Dashboard — full-screen shell rendered outside the normal app
+  // chrome. Unauthenticated visitors are sent to Sign In; the page itself shows
+  // Access Denied to signed-in non-admins and every data request is authorised
+  // server-side inside the database.
+  if (currentRoute === 'admin') {
+    if (!isAuthenticated) return <SignInPage />;
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <AdminDashboardPage />
+      </Suspense>
+    );
   }
 
   // Full-bleed standalone pages

@@ -14,7 +14,8 @@ export type AppRoute =
   | 'terms'
   | 'refund'
   | 'contact'
-  | 'help';
+  | 'help'
+  | 'admin';
 
 export type MealCategory = 'breakfast' | 'lunch' | 'dinner' | 'snack';
 

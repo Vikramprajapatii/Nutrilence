@@ -16,6 +16,7 @@ import {
 } from '../services/storageService';
 import { authService } from '../services/authService';
 import { foodAnalysisService } from '../services/foodAnalysisService';
+import { adminService } from '../services/adminService';
 import {
   ProfileRow,
   profileRowToProfile,
@@ -65,6 +66,7 @@ const ROUTE_TO_HASH: Record<AppRoute, string> = {
   refund: 'refund',
   contact: 'contact',
   help: 'help',
+  admin: 'admin',
 };
 
 const HASH_TO_ROUTE: Record<string, AppRoute> = Object.entries(ROUTE_TO_HASH).reduce(
@@ -229,6 +231,13 @@ interface AppContextType {
    * logged out and redirected to Sign In before reaching app features.
    */
   isAuthenticated: boolean;
+  /**
+   * Server-verified authority flag (via the `admin_me` RPC). True only for the
+   * single authorized Super Admin account. This drives the visibility of the
+   * admin entry points — it is never used as the sole basis for data access,
+   * which is enforced independently inside the database.
+   */
+  isAdmin: boolean;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (
     name: string,
@@ -307,6 +316,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // first-time visitor (whose localStorage holds the demo profile) is not
   // mistaken for a signed-in user.
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  // Server-verified authority flag for the single Super Admin account.
+  const [isAdmin, setIsAdmin] = useState(false);
   const [userProfile, setUserProfile] = useState<UserProfile>(() => storageService.loadProfile());
   const [onboardingCompleted, setOnboardingCompletedState] = useState<boolean>(() => {
     try {
@@ -607,6 +618,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const detachUser = () => {
     setRemote(null);
     markAuthenticated(false);
+    setIsAdmin(false);
     setScansUsed(0);
     setScanLimit(null);
     setNeedsProfileSetup(false);
@@ -670,6 +682,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     return unsubscribe;
   }, []);
+
+  // Resolve the server-verified authority flag whenever the signed-in account
+  // changes. The database re-checks this on every admin request, so a stale or
+  // tampered client flag can never grant access to admin data.
+  useEffect(() => {
+    if (!isAuthenticated) {
+      setIsAdmin(false);
+      return;
+    }
+    let active = true;
+    adminService
+      .checkAdmin()
+      .then((identity) => {
+        if (active) setIsAdmin(identity.is_admin === true);
+      })
+      .catch(() => {
+        if (active) setIsAdmin(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated, userProfile.id]);
 
   // Refresh from Supabase whenever the signed-in user navigates, so a page never
   // renders data that went stale while the user was elsewhere (e.g. a value
@@ -1293,6 +1327,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         loginAsDemo,
         authLoading,
         isAuthenticated,
+        isAdmin,
         signIn,
         signUp,
         sendSignupOtp,
