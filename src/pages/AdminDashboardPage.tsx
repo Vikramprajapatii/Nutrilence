@@ -1161,7 +1161,7 @@ const PaymentsSection: React.FC = () => {
       <SectionHeading
         icon={<CreditCard size={20} />}
         title="Payments"
-        description="Read-only view of PayZapi orders. No payment data is modified here."
+        description="Read-only view of payment orders. No payment data is modified here."
       />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 mb-4">
         <StatCard

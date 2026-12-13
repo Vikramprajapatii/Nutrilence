@@ -33,7 +33,7 @@ export const SubscriptionPage: React.FC = () => {
 
   const isFree = userProfile.subscription_tier === 'free';
 
-  // Free users go straight into the Payzapi checkout. Existing Pro users get
+  // Free users go straight into the FamGateway checkout. Existing Pro users get
   // the renewal popup first — we never open the payment scanner directly for a
   // user who already has an active Pro subscription.
   const handleSelectPro = () => {
@@ -45,9 +45,9 @@ export const SubscriptionPage: React.FC = () => {
     }
   };
 
-  // The authoritative upgrade is written server-side by the Payzapi webhook.
-  // Pull the fresh entitlement from the server instead of writing a local
-  // optimistic tier, then run the celebration + redirect.
+  // The authoritative upgrade is written server-side by FamGateway verification
+  // (webhook or server-side check). Pull the fresh entitlement from the server
+  // instead of writing a local optimistic tier, then run the celebration + redirect.
   const finishProActivation = async () => {
     if (pollTimer.current) clearInterval(pollTimer.current);
     await refreshUserData();
@@ -61,31 +61,37 @@ export const SubscriptionPage: React.FC = () => {
     }, 3000);
   };
 
-  // Payzapi verifies the payment server-side; poll until it reports completion.
+  // FamGateway verifies the payment server-side; poll until it reports success.
   const startPolling = (orderId: string, startedAt: number) => {
     if (pollTimer.current) clearInterval(pollTimer.current);
     pollTimer.current = setInterval(async () => {
-      if (Date.now() - startedAt > 5 * 60 * 1000) {
+      // FamGateway UPI sessions expire after ~5 minutes; allow a small buffer.
+      if (Date.now() - startedAt > 5.5 * 60 * 1000) {
         if (pollTimer.current) clearInterval(pollTimer.current);
         setCheckoutError('We could not confirm your payment yet. It may still be processing.');
         return;
       }
       const res = await paymentService.checkOrder(orderId);
-      if (res.ok && res.status === 'completed') void finishProActivation();
-    }, 4000);
+      if (res.ok && res.status === 'success') {
+        void finishProActivation();
+      } else if (res.ok && res.status === 'expired') {
+        if (pollTimer.current) clearInterval(pollTimer.current);
+        setCheckoutError('This payment window has expired. Please start a new checkout.');
+      }
+    }, 5000);
   };
 
   const handleConfirmPro = async () => {
     setIsProcessing(true);
     setCheckoutError(null);
     const res = await paymentService.createProOrder();
-    if (!res.ok || !res.order_id || !res.payment_url) {
+    if (!res.ok || !res.order_id || !res.checkout_url) {
       setIsProcessing(false);
       setCheckoutError(res.error || 'Could not start checkout. Please try again.');
       return;
     }
-    // Send the customer to Payzapi's hosted UPI checkout.
-    window.open(res.payment_url, '_blank', 'noopener,noreferrer');
+    // Send the customer to FamGateway's hosted UPI checkout.
+    window.open(res.checkout_url, '_blank', 'noopener,noreferrer');
     setIsProcessing(false);
     startPolling(res.order_id, Date.now());
   };
@@ -248,7 +254,7 @@ export const SubscriptionPage: React.FC = () => {
 
       {/* Integration Disclaimer */}
       <div className="mt-8 max-w-xl mx-auto p-4 bg-neutral-100/70 border border-neutral-200/60 rounded-2xl text-[11px] text-neutral-500 leading-relaxed text-center">
-        The Pro plan is billed monthly at ₹50 via a secure UPI checkout (FamPay). Your account is
+        The Pro plan is billed monthly at ₹50 via a secure UPI checkout. Your account is
         upgraded automatically once the payment is verified on our server.
       </div>
 

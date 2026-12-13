@@ -1,9 +1,9 @@
 project_id = "gapskuzaeoklbrvwmgll"
 
-[functions.payzapi-order]
+[functions.famgateway-order]
 verify_jwt = true
 
-[functions.payzapi-webhook]
+[functions.famgateway-webhook]
 verify_jwt = false
 
 [functions.account-deletion-request]

@@ -1,5 +1,10 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
+// FamGateway webhook receiver.
+// Public endpoint (verify_jwt = false): FamGateway cannot present a Supabase JWT.
+// Authenticity is proven by HMAC-SHA256 over the raw request body, using the
+// merchant API key as the signing secret (X-FamGateway-Signature). Per the
+// official docs there is no separate webhook secret.
 const PRO_DAYS = 30;
 
 function json(body: unknown, status = 200) {
@@ -34,19 +39,15 @@ function addDays(iso: string, days: number) {
   return d.toISOString();
 }
 
-// Public endpoint (verify_jwt = false): Payzapi cannot present a Supabase JWT.
-// Authenticity is proven by the HMAC-SHA256 signature over the raw body, per
-// the official docs: hash_hmac('sha256', $rawBody, $webhookSecret).
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ ok: false }, 405);
 
-  const secret = Deno.env.get('PAYZAPI_WEBHOOK_SECRET');
-  if (!secret) return json({ ok: false, error: 'Webhook secret not configured' }, 500);
+  const secret = Deno.env.get('FAMGATEWAY_API_KEY');
+  if (!secret) return json({ ok: false, error: 'Gateway secret not configured' }, 500);
 
   // Signature must be computed over the raw, unparsed body.
   const raw = await req.text();
-  const signature =
-    req.headers.get('X-FamPay-Signature') ?? req.headers.get('X-PayZapi-Signature') ?? '';
+  const signature = req.headers.get('X-FamGateway-Signature') ?? '';
 
   const expected = await hmacSha256Hex(secret, raw);
   if (!timingSafeEqual(signature, expected)) {
@@ -60,10 +61,11 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: 'Invalid JSON' }, 400);
   }
 
-  // Only the documented event and payload fields are read.
-  if (event?.event !== 'payment.completed') return json({ ok: true });
+  // Only the documented success event is acted upon. The payload is flat.
+  const isSuccess = event?.event === 'payment.success' || event?.status === 'success';
+  if (!isSuccess) return json({ ok: true });
 
-  const orderId = event?.data?.order_id;
+  const orderId = event?.order_id;
   if (typeof orderId !== 'string' || !orderId) return json({ ok: true });
 
   const admin = createClient(
@@ -78,17 +80,19 @@ Deno.serve(async (req) => {
     .maybeSingle();
   if (!order) return json({ ok: true });
 
-  // Guard against underpayment using the documented data.amount field.
-  const paidAmount = typeof event?.data?.amount === 'number' ? event.data.amount : null;
-  if (paidAmount !== null && paidAmount + 0.01 < Number(order.amount)) {
+  // Guard against underpayment. `payable_amount` may include an adaptive +₹0.01
+  // isolation paisa, so allow a small tolerance.
+  const settled = event?.payable_amount ?? event?.amount;
+  const paidNum = typeof settled === 'number' ? settled : Number(settled);
+  if (Number.isFinite(paidNum) && paidNum + 0.02 < Number(order.amount)) {
     return json({ ok: true, ignored: 'amount_mismatch' });
   }
 
   const paidAt = new Date().toISOString();
-  const utr = typeof event?.data?.utr === 'string' ? event.data.utr : null;
+  const utr = typeof event?.utr === 'string' ? event.utr : null;
 
-  // Idempotent: the guarded UPDATE only flips pending/expired orders, so a
-  // duplicate webhook delivery cannot activate Pro a second time.
+  // Idempotent: the guarded UPDATE only flips non-paid orders, so a duplicate
+  // webhook delivery cannot activate or extend Pro a second time.
   const { data: updated } = await admin
     .from('payment_orders')
     .update({ status: 'paid', utr, paid_at: paidAt })

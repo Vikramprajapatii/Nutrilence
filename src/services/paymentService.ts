@@ -3,28 +3,28 @@ import { supabase } from './supabaseClient';
 export interface CreateOrderResult {
   ok: boolean;
   order_id?: string;
-  payment_url?: string;
-  upi_link?: string;
-  qr_data?: string;
+  checkout_url?: string;
+  qr_url?: string;
+  upi_intent?: string;
   expires_at?: string;
   error?: string;
 }
 
 export interface CheckOrderResult {
   ok: boolean;
-  status?: 'pending' | 'completed' | 'expired' | string;
+  status?: 'pending' | 'success' | 'expired' | string;
   amount?: number;
   utr?: string | null;
   error?: string;
 }
 
 /**
- * Talks to the `payzapi-order` Supabase Edge Function. The Payzapi secret API
+ * Talks to the `famgateway-order` Supabase Edge Function. The FamGateway API
  * key never touches the browser — it lives only in the function's environment,
  * and the caller is authenticated with the current Supabase session token.
  */
 async function callFunction(payload: Record<string, unknown>): Promise<any> {
-  const { data, error } = await supabase.functions.invoke('payzapi-order', {
+  const { data, error } = await supabase.functions.invoke('famgateway-order', {
     method: 'POST',
     body: payload,
   });
