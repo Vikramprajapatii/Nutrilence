@@ -22,6 +22,9 @@ import { Sidebar } from './components/common/Sidebar';
 import { BottomNav } from './components/common/BottomNav';
 import { PublicLayout } from './components/common/PublicLayout';
 import { Toast } from './components/common/Toast';
+import { OfflinePage, useOnlineStatus } from './components/pwa/OfflinePage';
+import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
+import { PWAReloadPrompt } from './components/pwa/PWAReloadPrompt';
 
 // Super Admin Dashboard is lazy-loaded so normal users never download the
 // admin-only bundle. It renders in its own full-screen shell (not the app
@@ -36,12 +39,20 @@ const RouteFallback: React.FC = () => (
 
 const AppContent: React.FC = () => {
   const { currentRoute, authLoading, isAuthenticated, isPasswordRecovery } = useApp();
+  const isOnline = useOnlineStatus();
 
   // Scroll to top whenever the route changes so users always see the
   // hero / above-the-fold section instead of landing at the footer position.
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
   }, [currentRoute]);
+
+  // Offline fallback: the static app shell is served from the service-worker
+  // cache, but signing in, AI scanning and payments all need a connection —
+  // so show a clear, on-brand screen instead of a broken UI.
+  if (!isOnline) {
+    return <OfflinePage />;
+  }
 
   // Wait for the persisted Supabase session to resolve before rendering,
   // so an authenticated user is not briefly shown the landing page.
@@ -150,6 +161,10 @@ export default function App() {
   return (
     <AppProvider>
       <AppContent />
+      {/* PWA overlays (install prompt + update prompt). They render above the
+          existing UI and stay hidden until relevant, so the design is unchanged. */}
+      <PWAInstallPrompt />
+      <PWAReloadPrompt />
     </AppProvider>
   );
 }
