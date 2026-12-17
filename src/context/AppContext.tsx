@@ -635,11 +635,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       .getSession()
       .then(async (session) => {
         if (!active || !session?.user) return;
-        if (session.user.id === remoteUserIdRef.current) return;
-        adoptUser(session.user);
-        // Wait for the cloud hydration to finish before revealing the app, so
-        // pages mount with the latest database values (never a stale snapshot).
-        await loadRemoteData(session.user.id);
+        // On start-up Supabase's auth-state listener also fires INITIAL_SESSION
+        // and may adopt this same user *first* (it is subscribed in the same
+        // effect). When that happens the identity and data are already set — but
+        // the redirect below must still run, otherwise reopening the app at "/"
+        // would leave a signed-in user sitting on the landing page.
+        const alreadyAdopted = session.user.id === remoteUserIdRef.current;
+        if (!alreadyAdopted) {
+          adoptUser(session.user);
+          // Wait for the cloud hydration to finish before revealing the app, so
+          // pages mount with the latest database values (never a stale snapshot).
+          await loadRemoteData(session.user.id);
+        }
         if (!active) return;
         setCurrentRouteState((route) =>
           route === 'landing' || route === 'signin' || route === 'signup'
