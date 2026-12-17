@@ -2,6 +2,7 @@ import React from 'react';
 import { Sparkles } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { NUTRILENS_LOGO } from '../../services/storageService';
+import { InstallAppButton } from '../pwa/InstallAppButton';
 
 interface HeaderProps {
   variant?: 'app' | 'landing';
@@ -70,7 +71,7 @@ export const Header: React.FC<HeaderProps> = ({ variant = 'app' }) => {
             </button>
           </nav>
 
-          {/* Zone 3: 1 primary action */}
+          {/* Zone 3: primary actions — Sign In, Open App, Install App */}
           <div className="flex items-center gap-3 shrink-0">
             <button
               onClick={() => setCurrentRoute('signin')}
@@ -84,6 +85,7 @@ export const Header: React.FC<HeaderProps> = ({ variant = 'app' }) => {
             >
               Open App
             </button>
+            <InstallAppButton />
           </div>
         </div>
       </header>

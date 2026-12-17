@@ -23,6 +23,7 @@ import { BottomNav } from './components/common/BottomNav';
 import { PublicLayout } from './components/common/PublicLayout';
 import { Toast } from './components/common/Toast';
 import { OfflinePage, useOnlineStatus } from './components/pwa/OfflinePage';
+import { PWAInstallProvider } from './components/pwa/PWAInstallProvider';
 import { PWAInstallPrompt } from './components/pwa/PWAInstallPrompt';
 import { PWAReloadPrompt } from './components/pwa/PWAReloadPrompt';
 
@@ -160,11 +161,13 @@ const AppContent: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <AppContent />
-      {/* PWA overlays (install prompt + update prompt). They render above the
-          existing UI and stay hidden until relevant, so the design is unchanged. */}
-      <PWAInstallPrompt />
-      <PWAReloadPrompt />
+      <PWAInstallProvider>
+        <AppContent />
+        {/* PWA overlays (single shared install state + update prompt). They
+            render above the existing UI and stay hidden until relevant. */}
+        <PWAInstallPrompt />
+        <PWAReloadPrompt />
+      </PWAInstallProvider>
     </AppProvider>
   );
 }
